@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/term_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#FF16161B"
+        android:fontFamily="monospace"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp"
+        android:text="AuraASL · Ubuntu 24.04 · 正在连接核心…"
+        android:textColor="#FF9ABF9A"
+        android:textSize="11sp" />
+
+    <com.auraasl.shell.TerminalView
+        android:id="@+id/term"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#FF0C0C0F" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#FF16161B"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/keybar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:padding="4dp" />
+    </HorizontalScrollView>
+</LinearLayout>

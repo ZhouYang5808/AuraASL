@@ -1,0 +1,268 @@
+/* host 侧单元测试：编译 core/src/main/cpp/path.c 并校验路径翻译语义 */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <assert.h>
+#include "wsl1.h"
+
+/*
+ * host 上只编 path.c，没有会话层：这里给个桩，/dev/tty 一律退回 fd 0。
+ * 真机上这个函数由 super.c 提供（查 tid -> 会话 -> ptsname）。
+ */
+int wsl1_tty_path(pid_t tid, char *out, size_t cap)
+{
+    (void)tid; (void)out; (void)cap;
+    return 0;
+}
+
+static int fails;
+#define CHECK(expr, fmt, ...) do { \
+    if (!(expr)) { fails++; printf("  FAIL: " fmt "\n", ##__VA_ARGS__); } \
+} while (0)
+
+static void expect(const char *in, const char *want) {
+    char out[WSL1_MAXPATH * 2];
+    wpath_translate(0, in, out, sizeof(out));
+    CHECK(strcmp(out, want) == 0, "translate(%s) = %s, want %s", in, out, want);
+}
+
+int main(void) {
+    strcpy(g_cfg.rootfs, "/data/rootfs");
+    strcpy(g_cfg.fakedir, "/data/rootfs/.auraasl");
+
+    printf("[abs]\n");
+    expect("/etc/passwd", "/data/rootfs/etc/passwd");
+    expect("/", "/data/rootfs/");
+    expect("//usr//lib/", "/data/rootfs/usr/lib");   /* 尾部斜杠被折叠，语义等价 */
+    expect("/usr/bin/../lib/gcc", "/data/rootfs/usr/lib/gcc");
+    expect("/a/b/../../../etc", "/data/rootfs/etc");
+    expect("/./x", "/data/rootfs/x");
+
+    printf("[sysctl]\n");
+    {
+        char out[WSL1_MAXPATH * 2];
+        /* 没造仿真文件时应穿透到真机 */
+        wpath_translate(0, "/proc/sys/vm/swappiness", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/sys/vm/swappiness") == 0, "sysctl 穿透 -> %s", out);
+
+        if (system("mkdir -p /tmp/wsl1test/sys/vm /tmp/wsl1test/sys/net/ipv4") != 0)
+            fprintf(stderr, "mkdir 准备失败，后续用例可能不准\n");
+        FILE *f = fopen("/tmp/wsl1test/sys/vm/swappiness", "w");
+        if (f) { fputs("60\n", f); fclose(f); }
+        strcpy(g_cfg.fakedir, "/tmp/wsl1test");
+        wpath_translate(0, "/proc/sys/vm/swappiness", out, sizeof(out));
+        CHECK(strcmp(out, "/tmp/wsl1test/sys/vm/swappiness") == 0, "sysctl 重定向 -> %s", out);
+        wpath_translate(0, "/proc/sys", out, sizeof(out));
+        CHECK(strcmp(out, "/tmp/wsl1test/sys") == 0, "/proc/sys 目录 -> %s", out);
+        strcpy(g_cfg.fakedir, "/data/rootfs/.auraasl");
+    }
+
+    printf("[host-passthrough]\n");
+    {
+        char out[WSL1_MAXPATH * 2];
+        /*
+         * 宿主分区必须原样穿透。默认会话命令就是 /system/bin/sh（Android 自带的
+         * mksh）：一旦它被加上 rootfs 前缀，execve 立刻 ENOENT，终端白屏，
+         * 而且屏幕上不会留下任何解释。
+         */
+        wpath_translate(0, "/system/bin/sh", out, sizeof(out));
+        CHECK(strcmp(out, "/system/bin/sh") == 0, "/system/bin/sh -> %s", out);
+        wpath_translate(0, "/system/bin/linker64", out, sizeof(out));
+        CHECK(strcmp(out, "/system/bin/linker64") == 0, "linker64 -> %s", out);
+        wpath_translate(0, "/vendor/lib64/libc.so", out, sizeof(out));
+        CHECK(strcmp(out, "/vendor/lib64/libc.so") == 0, "/vendor -> %s", out);
+        wpath_translate(0, "/apex/com.android.runtime/bin/x", out, sizeof(out));
+        CHECK(strcmp(out, "/apex/com.android.runtime/bin/x") == 0, "/apex -> %s", out);
+        /*
+         * 动态链接器的配置目录也必须穿透：宿主的 /system/bin/sh 一起来就读
+         * /linkerconfig/ld.config.txt，翻译到 rootfs 里就不存在，linker 只好
+         * 退回默认配置（屏幕上多两行 WARNING，然后按默认命名空间开库）。
+         */
+        wpath_translate(0, "/linkerconfig/ld.config.txt", out, sizeof(out));
+        CHECK(strcmp(out, "/linkerconfig/ld.config.txt") == 0, "/linkerconfig -> %s", out);
+        /* 前缀必须整段匹配：s 开头的普通路径不能被带歪 */
+        wpath_translate(0, "/linkerconfiguration", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs/linkerconfiguration") == 0, "/linkerconfiguration -> %s", out);
+        /* 但 /sys 不能被 /system 的规则带歪 */
+        wpath_translate(0, "/sys/kernel", out, sizeof(out));
+        CHECK(strcmp(out, "/sys/kernel") == 0, "/sys -> %s", out);
+        /* /system 以外的 s 开头路径仍然进 rootfs */
+        wpath_translate(0, "/srv/www", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs/srv/www") == 0, "/srv -> %s", out);
+    }
+
+    printf("[rel]\n");
+    expect("usr/lib", "usr/lib");
+    expect("", "");
+
+    /*
+     * 幂等：exec 动态程序时传给 ld.so 的是真实路径，ld.so 随后 open() 它
+     * 会再走一次翻译。如果不认账，就会被前缀第二次，变成
+     * /data/rootfs/data/rootfs/bin/sh -> ENOENT，屏幕上就是
+     * "cannot open shared object file"（apt 的 127 就是这么来的）。
+     */
+    printf("[idempotent]\n");
+    {
+        char out[WSL1_MAXPATH * 2];
+        wpath_translate(0, "/data/rootfs/bin/sh", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs/bin/sh") == 0, "真实路径 -> %s", out);
+        wpath_translate(0, "/data/rootfs", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs") == 0, "rootfs 本身 -> %s", out);
+        /* 边界：rootfs2 不是 rootfs 里的东西，仍要加前缀 */
+        wpath_translate(0, "/data/rootfs2/x", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs/data/rootfs2/x") == 0, "rootfs2 -> %s", out);
+        /* 连按两次翻译，结果必须和一次相同 */
+        char once[WSL1_MAXPATH * 2], twice[WSL1_MAXPATH * 2];
+        wpath_translate(0, "/lib/aarch64-linux-gnu/libc.so.6", once, sizeof(once));
+        wpath_translate(0, once, twice, sizeof(twice));
+        CHECK(strcmp(once, twice) == 0, "二次翻译漂移：%s != %s", once, twice);
+    }
+
+    printf("[redirect]\n");
+    {
+        char out[WSL1_MAXPATH * 2];
+        wpath_translate(0, "/proc/version", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs/.auraasl/proc_version") == 0, "/proc/version -> %s", out);
+        wpath_translate(0, "/proc/self/status", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/self/status") == 0, "/proc 穿透 -> %s", out);
+        wpath_translate(0, "/dev/null", out, sizeof(out));
+        CHECK(strcmp(out, "/dev/null") == 0, "/dev 穿透 -> %s", out);
+        wpath_translate(0, "/dev/shm/x", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs/dev/shm/x") == 0, "/dev/shm -> %s", out);
+
+        /*
+         * /dev 里这四个在 Android 上不存在（/dev/tty 是 tty_device，app 打不开），
+         * 全部映射到 /proc/self/fd。tid=0 没有会话，/dev/tty 退回 fd 0。
+         */
+        wpath_translate(0, "/dev/stdin", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/self/fd/0") == 0, "/dev/stdin -> %s", out);
+        wpath_translate(0, "/dev/stdout", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/self/fd/1") == 0, "/dev/stdout -> %s", out);
+        wpath_translate(0, "/dev/stderr", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/self/fd/2") == 0, "/dev/stderr -> %s", out);
+        wpath_translate(0, "/dev/fd/3", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/self/fd/3") == 0, "/dev/fd/3 -> %s", out);
+        wpath_translate(0, "/dev/fd", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/self/fd") == 0, "/dev/fd -> %s", out);
+        wpath_translate(0, "/dev/tty", out, sizeof(out));
+        CHECK(strcmp(out, "/proc/self/fd/0") == 0, "/dev/tty -> %s", out);
+        wpath_translate(0, "/proc/mounts", out, sizeof(out));
+        CHECK(strcmp(out, "/data/rootfs/.auraasl/proc_mounts") == 0, "/proc/mounts -> %s", out);
+    }
+
+    printf("[detranslate]\n");
+    {
+        char b[256];
+        strcpy(b, "/data/rootfs/etc/passwd");
+        wpath_detranslate(b);
+        CHECK(strcmp(b, "/etc/passwd") == 0, "detranslate = %s", b);
+        strcpy(b, "/data/rootfs");
+        wpath_detranslate(b);
+        CHECK(strcmp(b, "/") == 0, "detranslate root = %s", b);
+        strcpy(b, "/proc/1");
+        wpath_detranslate(b);
+        CHECK(strcmp(b, "/proc/1") == 0, "detranslate noop = %s", b);
+    }
+
+    printf("[relativize symlink]\n");
+    {
+        char out[512];
+        CHECK(wpath_relativize("/data/rootfs/etc/alternatives/awk", "/usr/bin/mawk", out, sizeof(out)),
+              "relativize should succeed");
+        CHECK(strcmp(out, "../../usr/bin/mawk") == 0, "awk -> %s", out);
+
+        CHECK(wpath_relativize("/data/rootfs/lib64", "/lib", out, sizeof(out)), "relativize lib64");
+        CHECK(strcmp(out, "lib") == 0, "lib64 -> %s", out);
+
+        CHECK(wpath_relativize("/data/rootfs/a/b/c", "/a/d", out, sizeof(out)), "relativize deep");
+        CHECK(strcmp(out, "../d") == 0, "a/b/c -> %s", out);   /* 从 /a/b 到 /a/d */
+    }
+
+    /*
+     * renameat 的两个参数都是路径，必须各自独立翻译。
+     * 旧实现把第一个参数当成 symlinkat 的"链接目标"做了 relative 化，
+     * 产出 "pkgcache.bin.HloXl3" 这种相对路径，内核按真实 cwd 解析 -> ENOENT，
+     * 于是 apt 写 pkgcache 永远失败（"The package cache file is corrupted"）。
+     */
+    printf("[rename-paths]\n");
+    {
+        char a[WSL1_MAXPATH * 2], b[WSL1_MAXPATH * 2];
+        char da[WSL1_MAXPATH * 2], db[WSL1_MAXPATH * 2];
+        wpath_translate(0, "/var/cache/apt/pkgcache.bin.HloXl3", a, sizeof(a));
+        wpath_translate(0, "/var/cache/apt/pkgcache.bin", b, sizeof(b));
+
+        CHECK(a[0] == '/' && b[0] == '/', "rename 两端都必须是绝对路径: [%s] [%s]", a, b);
+        CHECK(strstr(a, "/var/cache/apt/") != NULL, "rename src 没被翻译: %s", a);
+        CHECK(strstr(b, "/var/cache/apt/") != NULL, "rename dst 没被翻译: %s", b);
+
+        snprintf(da, sizeof(da), "%s", a);
+        snprintf(db, sizeof(db), "%s", b);
+        char *sa = strrchr(da, '/'), *sb = strrchr(db, '/');
+        if (sa) *sa = 0;
+        if (sb) *sb = 0;
+        CHECK(strcmp(da, db) == 0, "rename 两端落在不同目录: [%s] vs [%s]", da, db);
+    }
+
+    /*
+     * 相对路径里的 ".." 必须相对 dirfd 解析（fts 用 openat(dirfd, "..")）。
+     * 以前一律拿 /proc/<pid>/cwd 拼，dirfd 在 /usr/local 而 cwd 在 / 时
+     * 结果会算到根上，fts 的 dev/ino 校验失败后把 errno 设成 ENOENT，
+     * rm -rf 于是报 "fts_read failed: No such file or directory"。
+     */
+    printf("[dirfd relative]\n");
+    {
+        char out[WSL1_MAXPATH * 2];
+        strcpy(g_cfg.rootfs, "/tmp/wsl1testroot");
+        if (system("mkdir -p /tmp/wsl1testroot/usr/local /tmp/wsl1testroot/usr/lib /tmp/wsl1testroot/etc /tmp/wsl1outside") != 0)
+            fprintf(stderr, "mkdir 准备失败\n");
+        int rootfd = open("/tmp/wsl1testroot", O_RDONLY | O_DIRECTORY);
+        int localfd = open("/tmp/wsl1testroot/usr/local", O_RDONLY | O_DIRECTORY);
+        int outfd = open("/tmp/wsl1outside", O_RDONLY | O_DIRECTORY);
+
+        CHECK(rootfd >= 0 && localfd >= 0 && outfd >= 0, "测试目录打开失败");
+        if (rootfd >= 0 && localfd >= 0) {
+            wpath_translate_at(getpid(), localfd, "../lib/gcc", out, sizeof(out));
+            CHECK(strcmp(out, "/tmp/wsl1testroot/usr/lib/gcc") == 0,
+                  "dirfd=usr/local, \"../lib/gcc\" -> %s", out);
+
+            /* .. 不能爬出 rootfs 根 */
+            wpath_translate_at(getpid(), rootfd, "../../../etc", out, sizeof(out));
+            CHECK(strcmp(out, "/tmp/wsl1testroot/etc") == 0,
+                  "dirfd=rootfs, \"../../../etc\" -> %s", out);
+
+            /* 不含 .. 的相对路径交给内核按真实 dirfd 解析，保持原样 */
+            wpath_translate_at(getpid(), localfd, "bin", out, sizeof(out));
+            CHECK(strcmp(out, "bin") == 0, "无 .. 相对路径 -> %s", out);
+
+            /* AT_FDCWD 也走真实 cwd（这里就是 host 进程自己的 cwd） */
+            wpath_translate_at(getpid(), AT_FDCWD, "rel/x", out, sizeof(out));
+            CHECK(strcmp(out, "rel/x") == 0, "AT_FDCWD 无 .. -> %s", out);
+        }
+        if (outfd >= 0) {
+            /* rootfs 外的 dirfd 原样放行，不套 rootfs 前缀 */
+            wpath_translate_at(getpid(), outfd, "../etc/hostname", out, sizeof(out));
+            CHECK(strcmp(out, "../etc/hostname") == 0,
+                  "rootfs 外 dirfd 相对路径 -> %s", out);
+        }
+        if (outfd >= 0) close(outfd);
+        if (localfd >= 0) close(localfd);
+        if (rootfd >= 0) close(rootfd);
+        strcpy(g_cfg.rootfs, "/data/rootfs");
+    }
+
+    printf("[canon]\n");
+    {
+        char out[512];
+        wpath_canon("/x/y/../../z", out, sizeof(out));
+        CHECK(strcmp(out, "/z") == 0, "canon = %s", out);
+        wpath_canon("../../a", out, sizeof(out));
+        CHECK(strcmp(out, "/a") == 0, "canon clamp = %s", out);
+    }
+
+    if (fails == 0) printf("\nALL PASS\n");
+    else printf("\n%d FAILED\n", fails);
+    return fails != 0;
+}

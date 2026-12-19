@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AuraASL 核心</string>
+    <string name="svc_channel">AuraASL 子系统</string>
+    <string name="svc_title">AuraASL 子系统运行中</string>
+    <string name="svc_text">Linux 系统调用翻译层已就绪</string>
+    <string name="install">安装 / 修复 Ubuntu 24.04 (ARM64)</string>
+    <string name="import_rootfs">从本地 tar.gz 导入</string>
+    <string name="import_legacy">从旧版 WSL1 导入旧环境</string>
+    <string name="repair_legacy">补回旧版缺少的文件（npm 等）</string>
+    <string name="start_svc">启动核心服务</string>
+    <string name="stop_svc">停止核心服务</string>
+    <string name="ready">就绪</string>
+    <string name="not_ready">未安装</string>
+</resources>

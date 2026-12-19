@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+#
+# 一键构建两个 APK。
+#   ./build.sh            构建 debug 版（默认）
+#   ./build.sh release    构建 release 版（用同一个 debug key 签名，方便自签安装）
+#
+set -euo pipefail
+cd "$(dirname "$0")"
+
+VARIANT="${1:-debug}"
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+
+need() { command -v "$1" >/dev/null 2>&1 || { echo "缺少依赖：$1"; exit 1; }; }
+need java
+
+if [ -z "$SDK" ]; then
+  for c in "$HOME/Android/Sdk" "$HOME/Library/Android/sdk" /opt/android-sdk; do
+    [ -d "$c" ] && SDK="$c" && break
+  done
+fi
+if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+  cat <<'EOF'
+找不到 Android SDK。请任选一种方式：
+
+  A. 用 Android Studio 打开本工程，它会自动装好 SDK/NDK；
+  B. 命令行安装：
+     export ANDROID_SDK_ROOT=$HOME/android-sdk
+     mkdir -p $ANDROID_SDK_ROOT/cmdline-tools
+     curl -LO https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+     unzip commandlinetools-linux-*.zip -d $ANDROID_SDK_ROOT/cmdline-tools
+     mv $ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools $ANDROID_SDK_ROOT/cmdline-tools/latest
+     yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses
+     $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager \
+        "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+EOF
+  exit 1
+fi
+
+echo "SDK = $SDK"
+echo "sdk.dir=$SDK" > local.properties
+
+# CMake：优先用 SDK 自带的，其次用系统 cmake
+if [ -x "$SDK/cmake/3.22.1/bin/cmake" ]; then
+  echo "cmake.dir=$SDK/cmake/3.22.1" >> local.properties
+elif command -v cmake >/dev/null 2>&1; then
+  echo "cmake.dir=$(dirname "$(dirname "$(command -v cmake)")")" >> local.properties
+fi
+
+GRADLE="${GRADLE:-./gradlew}"
+[ -x "$GRADLE" ] || GRADLE="gradle"
+
+echo "==> 编译 native 单元测试并运行"
+if command -v gcc >/dev/null 2>&1; then
+  gcc -O1 -I core/src/main/cpp core/src/main/cpp/path.c core/src/test/test_path.c -o /tmp/auraasl_test_path
+  /tmp/auraasl_test_path
+
+  # 审计 socket：shadow 的 groupadd/useradd 开 NETLINK_AUDIT 被沙箱拒绝后
+  # 直接 abort，apt 解包时 postinst 全挂（exit 82）。这里守常数与 errno 集合
+  gcc -O1 -Wall -I core/src/main/cpp core/src/test/test_audit.c -o /tmp/auraasl_test_audit
+  /tmp/auraasl_test_audit
+
+  # 监管线程唤醒机制（SIGCHLD 处理器 + self-pipe + 非阻塞 waitpid）
+  # 这是"终端一直空白"的根因所在，用 4 个不屏蔽 SIGCHLD 的线程模拟 ART
+  gcc -O1 -pthread core/src/test/test_supervisor_wake.c -o /tmp/auraasl_test_wake
+  timeout 30 /tmp/auraasl_test_wake
+
+  # 应用层 seccomp 的 SIGSYS 兜底：Android 白名单外的 syscall 会被 TRAP 成 SIGSYS，
+  # glibc 启动时的 rseq / set_robust_list 正好中招（这一版"exec 后被信号 31 杀掉"的根因）
+  gcc -O1 -Wall core/src/test/test_seccomp_sigsys.c -o /tmp/auraasl_test_sigsys
+  set +e
+  timeout 30 /tmp/auraasl_test_sigsys
+  SIGSYS_RC=$?
+  set -e
+  if [ "$SIGSYS_RC" -eq 77 ]; then
+    echo "（跳过：当前环境不允许 ptrace / seccomp）"
+  elif [ "$SIGSYS_RC" -ne 0 ]; then
+    echo "SIGSYS 兜底测试失败（rc=$SIGSYS_RC）"
+    exit "$SIGSYS_RC"
+  fi
+
+  # 分层基准（只打印，不作为构建门禁）：读串与状态查找两层的单次成本
+  gcc -O2 -DWSL1_HOSTTEST -I core/src/main/cpp \
+      core/src/main/cpp/mem.c core/src/test/bench_layers.c -o /tmp/auraasl_bench
+  set +e
+  timeout 60 /tmp/auraasl_bench
+  set -e
+else
+  echo "跳过 native 测试（没有 gcc）"
+fi
+
+# 终端快照（绘制在锁外进行）+ 回滚定位：纯 Java，不需要 Android 运行时
+if command -v javac >/dev/null 2>&1; then
+  rm -rf /tmp/auraasl_termtest && mkdir -p /tmp/auraasl_termtest
+  javac -d /tmp/auraasl_termtest -sourcepath shell/src/main/java \
+        tools/termtest/com/auraasl/shell/SnapshotTest.java
+  java -cp /tmp/auraasl_termtest com.auraasl.shell.SnapshotTest
+fi
+
+# ---------------- syscall 翻译表体检 ----------------
+# 1.9 的"整层打穿"只有一个原因：super.c 里手写了 `__NR_lchown 56`，而 aarch64
+# 的 56 是 openat。所有 open() 变成"假成功返回 fd 0"，ld.so 打不开 libc，
+# /system/bin/sh 直接 Bad file descriptor，探针的 stdin 被 close 掉。
+# 这里用编译器自己的宏转储把整张表核一遍：宏必须真实存在、不许撞号、
+# 地基调用的号必须对得上。查不过就别构建。
+echo "==> syscall 翻译表体检"
+NDK_DIR=$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1 || true)
+INIT_CC=""
+[ -n "$NDK_DIR" ] && INIT_CC=$(ls "$NDK_DIR"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android2[0-9]-clang 2>/dev/null | sort -V | tail -1 || true)
+if [ -n "$INIT_CC" ] && command -v python3 >/dev/null 2>&1; then
+  "$INIT_CC" -dM -E -include asm/unistd.h - </dev/null > /tmp/auraasl_nr.dump
+  python3 tools/check_syscalls.py /tmp/auraasl_nr.dump core/src/main/cpp/super.c
+else
+  echo "!! 找不到 NDK clang 或 python3，跳过翻译表体检（构建产物不可信）"
+fi
+
+# stat / statx 结构体偏移门禁。
+# super.c 的 K_STATNLINK 往 tracee 的 statbuf 里按固定偏移写 st_nlink=2
+# （shadow 的锁文件靠 nlink==2 判断"我真的拿到锁了"，而 Android 不给
+# file:link，我们只能用复制代替）。偏移错了不会有任何报错，只会把别的
+# 字段写坏，然后在真机上表现成一个完全不相干的错误。用编译器钉死。
+if [ -n "$INIT_CC" ]; then
+  echo "==> 检查 stat / statx 结构体偏移"
+  "$INIT_CC" -c -Wall core/src/test/test_statlayout.c -o /tmp/auraasl_statlayout.o
+  echo "    st_nlink@20 / stx_nlink@16 OK"
+fi
+
+# 会话第一进程：静态 aarch64 探针。必须每次构建都重新生成，
+# 否则 assets 里躺着的可能是几个版本前的二进制（这次就是栽在这上面：
+# 1.7 的探针因为 PT_TLS 对齐只有 8，bionic 的 __libc_init 一启动就 abort，
+# 屏幕上连一个字节都留不下，而源码看着完全正常）。
+echo "==> 编译静态探针（tools/auraasl-init）"
+if [ -n "$INIT_CC" ]; then
+  "$INIT_CC" -static -O2 -Wall -Wextra \
+      tools/auraasl-init/auraasl-init.c tools/auraasl-init/tls_pad.S \
+      -o core/src/main/assets/auraasl-init
+  "$(dirname "$INIT_CC")/llvm-strip" core/src/main/assets/auraasl-init
+  TLS_ALIGN=$(readelf -lW core/src/main/assets/auraasl-init | awk '/TLS/{print $NF}' | head -1)
+  echo "    $(du -h core/src/main/assets/auraasl-init | cut -f1)  PT_TLS align=$TLS_ALIGN"
+  # bionic 硬性要求 aarch64 的 PT_TLS 对齐 >= 64，错了直接在真机 abort
+  case "$TLS_ALIGN" in
+    0x40|0x1000|0x4000|0x10000) : ;;
+    *) echo "静态探针的 PT_TLS 对齐是 $TLS_ALIGN（要求 >= 0x40），真机上会 abort"; exit 1 ;;
+  esac
+else
+  echo "    跳过（找不到 NDK clang），沿用现有 assets/auraasl-init"
+fi
+
+echo "==> 构建 $VARIANT"
+# 强制刷新 __DATE__ / __TIME__：核心版本串里带编译时间，靠它才能确认
+# 手机上装的是不是刚构建的这一版（增量编译不会重编没改动的文件）
+touch core/src/main/cpp/jni.c core/src/main/cpp/super.c
+if [ "$VARIANT" = "release" ]; then
+  "$GRADLE" --no-daemon :core:assembleRelease :shell:assembleRelease
+  OUT_CORE=core/build/outputs/apk/release/core-release.apk
+  OUT_SHELL=shell/build/outputs/apk/release/shell-release.apk
+else
+  "$GRADLE" --no-daemon :core:assembleDebug :shell:assembleDebug
+  OUT_CORE=core/build/outputs/apk/debug/core-debug.apk
+  OUT_SHELL=shell/build/outputs/apk/debug/shell-debug.apk
+fi
+
+mkdir -p dist
+cp "$OUT_CORE"  dist/auraasl-core.apk
+cp "$OUT_SHELL" dist/auraasl-shell.apk
+
+echo
+echo "完成："
+ls -lh dist/*.apk
+echo
+echo "安装顺序（两个包必须同签名，release 版沿用 debug key）："
+echo "  adb install -r dist/auraasl-core.apk"
+echo "  adb install -r dist/auraasl-shell.apk"
