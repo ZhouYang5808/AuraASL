@@ -170,62 +170,6 @@ dist/wsl1-shell.apk    ~66 KB
 
 换句话说：**代码是按可运行的标准写的、能构建、能安装，但第一次上真机需要按第 6 节看日志**。
 
-### 上一版「回车没反应」是怎么回事
-
-四个叠加的缺陷，全部在会话/监管器这一层：
-
-1. `fork()` 在 binder 线程、`waitpid` 在另一个线程 → tracer 和 waiter 不是同一个线程，子进程跑完第一个 syscall 就再没人唤醒；
-2. 首次 `execve` 需要写翻译后的路径，但注入 mmap 被「禁止嵌套注入」挡住了 → 路径原样交给内核 → `ENOENT`；
-3. 入口/出口状态机的初值设反，`execve` 的入口被当成出口处理，等于没翻译；
-4. `PTRACE_O_TRACECLONE` 自动 attach 的子进程会先收到一个 `SIGSTOP`，旧代码把它当普通信号**投递**回去，于是 `bash` fork 出来的每条命令都永久停住 —— 敲回车之后 `bash` 就在等一个永不返回的子进程。
-
-现在分别改成：监管线程自己 fork、栈上临时区、状态机归零、`newborn` 标记 + 重设 ptrace 选项。
-
-### 这次「内核已连接但没有任何输出」又是怎么回事
-
-上一个版本虽然解决了「回车没反应」，但引入了新问题：监管线程改用 `signalfd(SIGCHLD)` 等停点，
-而 `signalfd` 的前提是 `SIGCHLD` 在**进程的每个线程**里都被阻塞。
-
-我们跑在 ART 进程里，有几十个 Java 线程都没阻塞 `SIGCHLD`。内核对于进程级信号，会挑一个
-没有阻塞它的线程投递 —— 也就是那些 Java 线程，它们的默认动作是「忽略」。于是：
-
-* `signalfd` 永远收不到事件；
-* 监管线程永远睡在 `poll` 上；
-* 子进程停在 `execve` 的 `PTRACE_EVENT_SECCOMP` 停点上，再没有人恢复它；
-* 结果：会话建立成功（所以有「已连接」）、PTY 正常、但一个字节都不会来。
-
-修复方式是换成「`SIGCHLD` 处理器往 self-pipe 写一个字节」：写管道是 async-signal-safe 的，
-**谁收到信号都无所谓**，监管线程 `poll` 管道一定会醒。`core/src/test/test_supervisor_wake.c`
-把这条路径做成了可重复的回归测试。
-
-### 这一版「exec 完成，5 毫秒后被信号 31 杀掉」又是怎么回事
-
-修好唤醒之后，日志走到了最后一步，然后又死在更前面一层的坑里：
-
-```
-exec 完成 tid=849
-会话 1 的进程 849 被信号 31 终止
-```
-
-31 是 `SIGSYS`。凶手不是我们的过滤器，而是 **Android 自己的**：
-
-* 每个 app 进程在 zygote 里就被装上一层 seccomp 白名单，**名单之外的 syscall 一律 `SECCOMP_RET_TRAP`**，
-  也就是发 `SIGSYS`，默认动作是「终止 + core dump」；
-* seccomp 过滤器是**链式叠加**的，多个过滤器同时返回动作时取「最严格」的那个
-  （数值最小者胜，`TRAP` 0x00030000 远小于 `TRACE` 0x7ff00000），
-  所以我们自己的 `RET_TRACE` 根本轮不到 —— 这些 syscall 只会以 `SIGSYS` 信号停点出现；
-* Ubuntu 24.04 的 glibc（2.39）一启动就要调 `rseq` 和 `set_robust_list`，**这两个都在 Android 黑名单里**，
-  于是 `execve` 成功、`ld.so` 刚跑起来就被打死，终端一个字节都来不及收到。
-
-处理方式和 proot 一样：在 tracer 里接管这个停点（`waitpid` 看到 `SIGSYS` →
-`PTRACE_GETSIGINFO` 确认 `si_code == SYS_SECCOMP`），把返回值改成 `-ENOSYS`，
-然后 `PTRACE_CONT(0)` 吞掉信号。glibc 会照自己的降级分支走（rseq 关闭、`faccessat2` 退回 `faccessat`、
-`clone3` 退回 `clone`……），进程继续跑。
-`mount`/`chroot`/`setuid` 这类我们本来就打算「假装成功」的调用，直接按假 root 返回 0。
-
-这条路径用 `core/src/test/test_seccomp_sigsys.c` 验证过（build.sh 每次都会跑）：
-它故意叠加一个「`getuid`/`setuid` 返回 `RET_TRAP`」的过滤器模拟 Android，
-guest 调 `getuid` 被 TRAP 成 `SIGSYS`，tracer 改成 `-ENOSYS` 后 guest 再调一次仍然存活并正常退出。
 
 ### 这一版：把每个停点的成本压到最低
 
@@ -322,113 +266,9 @@ DNS 也修了：开了「私人 DNS」的 ROM，`getDnsServers()` 返回 `127.0.
 状态栏在输出停了 12 秒后会变成 `已 12 秒无输出 · 2 停点/秒 · seccomp-bpf`。
 这个组合能直接区分两种卡法：停点/秒还很高 = 真的卡在系统调用；接近 0 = 进程在等外部事件（网络）。
 
-### 再下一版：apt 能下载了，但永远写不进缓存
 
-网络换掉之后 apt 仍然每次都报：
 
-```
-E: Problem renaming the file /var/cache/apt/pkgcache.bin.HloXl3
-   to /var/cache/apt/pkgcache.bin - rename (2: No such file or directory)
-E: The package cache file is corrupted
-```
-
-`rename` 返回 `ENOENT(2)`，意思是"源文件不存在"或"目标父目录不存在"。两个路径都是
-apt 自己刚拼出来的绝对路径，所以只可能是**翻译错了**。
-
-根因在 `g_spec` 里这三行：
-
-```c
-S2(__NR_renameat,  1, 3)     /* K_SYMLINK */
-S2(__NR_renameat2, 1, 3)
-S2(__NR_linkat,    1, 3)
-```
-
-`K_SYMLINK` 是给 `symlinkat(target, dirfd, linkpath)` 写的：第一个参数是**链接内容**，
-如果它是绝对路径，要被**相对化**到链接所在目录（否则内核按真实根解析会指到 Android 上）。
-但 `renameat` 的两个参数**都是路径**，套用同一套语义的后果是：
-
-```
-oldpath  /var/cache/apt/pkgcache.bin.HloXl3            (虚拟路径)
-newpath  /data/.../rootfs/var/cache/apt/pkgcache.bin   (已翻译的真实路径)
-   ↓ 把 old 相对化到 new 的目录
-oldpath  ../../../../../var/cache/apt/pkgcache.bin.HloXl3
-```
-
-`wpath_relativize` 用**真实目录**的深度去算**虚拟路径**的相对路径，多退了五层，
-落到 `/data` 附近再拼 `var/cache/apt/...` —— 那里当然没有这个文件，于是 `ENOENT`。
-结果 apt 每次重建的缓存都存不下来，下次启动继续报 corrupted，
-`apt install` 直接 `Reading package lists... Error!`。
-
-修法是新增 `K_PATH2`：两个参数各自独立翻译，**只翻译以 `/` 开头的**，相对路径原样
-交给内核（它要基于 `dirfd` 解析，而 `dirfd` 本身已经是 rootfs 里的真实目录）。
-`symlinkat` 保持原来的 `K_SYMLINK`。
-
-顺带修的两件事：
-
-| 现象 | 原因 | 修法 |
-|---|---|---|
-| `E: Could not get lock /var/lib/apt/lists/lock. It is held by process 9640` | bash 开了作业控制，每条命令在**独立进程组**，`kill(-root_pid)` 杀不到 apt；关掉终端后它一直握着 apt 的锁 | `session_close()` 先 `SIGHUP`，50ms 后扫 `/proc/<pid>/stat` 按 **session 号**强杀整棵树 |
-| 每次登录刷四行 `/usr/bin/groups: cannot find name for group ID 3003` | Android app 的补充组在 rootfs 的 `/etc/group` 里没有名字 | `syncAndroidIds()` 把真实 uid/gid（从 `/proc/self/status` 读，`Os.getgroups()` 在 SDK 34 stub 里不可见）幂等地补进 `/etc/passwd`、`/etc/group` |
-
-### 这一版：不让截屏 + 安全键盘
-
-现象是两件事，其实是同一个根因：软键盘弹出后变成「安全键盘」，同时整个页面截不了图。
-
-`TerminalView.onCreateInputConnection()` 里原本用的是：
-
-```java
-out.inputType = TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_NO_SUGGESTIONS
-              | TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-```
-
-`*_PASSWORD` 是终端类应用绕开联想/组合输入的常见写法，但在 MIUI/HyperOS、ColorOS
-这类 ROM 上，**任何密码变体都会被当成密码框**，于是：
-
-* 输入法切到「安全键盘」（无剪贴板、无联想、键位不同、有些还不能切中文）；
-* 系统按密码页保护策略**禁止截屏 / 录屏**，并把这一页从最近任务快照里抹掉。
-
-注意这跟 `FLAG_SECURE` 无关 —— `TerminalActivity` 一直在 `onCreate` 里 `clearFlags`，
-所以清 flag 这条路怎么改都没用。
-
-改成 `TYPE_NULL`：输入法直接发按键事件，终端要的就是逐键上屏（也不会把 `ls` 攒成拼音候选），
-但不会被识别成密码框。另外 `allowScreenshot()` 在 `onResume` 和窗口获得焦点时各清一次
-`FLAG_SECURE`（幂等），挡住那些回到前台会重新套窗口策略的 ROM。
-
-### 这一版：`apt` 下载到一半停住，停点还是 0
-
-现象是 `Get:1..4 ... [256 kB]` 之后卡在 `0% [Working]`，状态栏 `0 停点/秒`。
-
-`0 停点/秒` 本身**不能**说明"没在干活"：`read`/`poll`/`futex`/`wait4` 这些
-**根本不在翻译表里**，进程在 socket 上等数据时也是 0 停点。所以这一版先解决"看不清"：
-
-监管线程的 `poll` 从无限等待改成 1 秒超时，超时且**3 秒没有任何停点**时，
-读一遍每个访客进程的内核现场（`/proc/<tid>/{comm,stat,wchan,syscall}`），直接写日志：
-
-```
-卡住：http tid=1234 sess=1 state=S wchan=sk_wait_data syscall=recvmsg(212) arg0=7
-卡住：apt-get tid=1200 sess=1 state=S wchan=do_wait syscall=wait4(260) arg0=-1
-卡住：共 6 个访客进程，已 4820 ms 没有任何停点。state=T 表示被停住… 
-```
-
-三条字段直接定性：
-
-| 看到什么 | 含义 |
-|---|---|
-| `state=T` | 被停住（作业控制，或我们漏了一次 `PTRACE_CONT`）—— 是我们这边的 bug |
-| `wchan=sk_wait_data` / `syscall=recvmsg` | 在等网络数据 —— 镜像或链路的问题 |
-| `wchan=do_wait` + `wait4` | 在等子进程，往后看子进程停在哪 |
-| `wchan=futex_wait` | 等锁，多半是死锁 |
-
-全部进程都睡在 `n_tty_read`（等键盘）时视为正常空闲，不写日志；终端侧在
-12 秒无输出时会把这几行直接贴到屏幕上，截一张图就能定位。
-
-同时把 apt 的 **HTTP 流水线关掉**（`Acquire::http::Pipeline-Depth "0"`）：
-默认 `Depth=10` 会把几个 `InRelease` 请求塞进同一条连接，响应头立刻回来
-（所以能看到 4 条 `Get:N ... [256 kB]`），但不少镜像/中间盒在流水线模式下
-**只回头发不回正文** —— 这正是"卡在 0% [Working]"的典型成因。顺带
-`Languages "none"` 省掉翻译索引，超时降到 10 秒、重试 2 次。
-
-## 5. 已知限制（都是设计取舍，不是 bug 没修）
+## 4. 已知限制（都是设计取舍，不是 bug 没修）
 
 | 限制 | 原因 | 影响 |
 | **targetSdk = 28** | Android 10 起 SELinux 对 `untrusted_app_29+` 禁止 exec 应用私有目录里的文件（W^X）。AuraASL 必须从 rootfs exec Ubuntu 的 ELF。targetSdk ≤ 28 落在 `untrusted_app_27` 域，仍然允许（Termux 同款做法） | 不能在 Google Play 上架；侧载完全正常；Android 14 上可安装运行 |
@@ -439,7 +279,7 @@ out.inputType = TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_NO_SUGGESTIONS
 | `/proc/sys` 是仿真文件树 | Android 上真节点只读 | `sysctl -w` / `sysctl -a` 不再报错，读到的 `vm.swappiness` 等是预设值，**不真的改内核参数** |
 | 32 位 | `aarch64` only | 不支持 armeabi-v7a；rootfs 也是 arm64 |
 
-## 6. 调试
+## 5. 调试
 
 ```bash
 adb logcat -s wsl1:* wsl1-core:*
@@ -451,47 +291,7 @@ adb logcat -s wsl1:* wsl1-core:*
 
 监管器默认只打关键日志，`Native.startSession(..., verbose=1, ...)` 打开后会逐 syscall 打印（非常吵，只在排查时用）。
 
-### 终端里敲什么都没反应
-
-终端在拿到 PTY 后 4 秒内一个字节都没收到，会**直接把核心进程最近的日志打到屏幕上**（不用 adb）：
-
-```
-[AuraASL] PTY 已连接，但 4 秒内一个字节都没收到。
-[AuraASL] 下面是「AuraASL 核心」进程的最近日志：
-[AuraASL] ------------------------------------------
-  123.456 I session 1 started (pid=12345, master=78, seccomp=1)
-  123.457 I fork 成功 pid=12345，等待初始 stop
-  123.459 I exec 拦截: /bin/bash -> /data/.../rootfs/bin/bash (已替换 argv)
-  123.462 I exec 完成 tid=12345
-[AuraASL] ------------------------------------------
-```
-
-对着这段日志看：
-
-| 日志停在哪 | 说明 | 处理 |
-|---|---|---|
-| 只有 `session N started` | 监管线程没被唤醒 | 这是 `signalfd` 那个坑，用当前版本（self-pipe）已修 |
-| 有 `fork 成功`、没有 `exec 拦截` | 子进程停在初始 SIGSTOP 上没被放行 | 同上 |
-| 有 `exec 拦截`、没有 `exec 完成` | 内核拒绝了这次 exec | 看下面「会话已结束，code=127/126」 |
-| 有 `exec 完成`、后面什么都没有 | 程序起来了但没往 tty 写 | 多半是 `bash` 找不到 `/etc/profile`，检查 rootfs 完整性 |
-| 日志是空的 | native 层根本没被调到 | 回「AuraASL 核心」看 rootfs 是否就绪 |
-
-`会话 N 的进程 X 退出，code=127` = exec 失败（路径不存在 / 无执行权限）；`code=126` = seccomp 装不上，程序会自动降级重试一次。
-
-还想看更多就开 verbose（`Native.startSession(..., verbose=1, ...)`）或：
-
-```bash
-adb logcat -s wsl1:* wsl1-core:*
-```
-
-seccomp 在个别 ROM 上行为异常时可以强制退回全量 ptrace：
-
-```bash
-adb shell setprop debug.auraasl.seccomp 0
-# 杀掉 AuraASL 核心进程后重开终端（属性在下一次 startSession 生效）
-```
-
-## 7. 目录
+## 6. 目录
 
 ```
 core/                                   AuraASL 核心 APK
@@ -523,11 +323,3 @@ shell/                                  AuraASL 终端 APK
     Pty.java                            窗口大小 ioctl
   src/main/cpp/pty.c
 ```
-
-## 8. 可以继续做的
-
-* `PTRACE_SEIZE` + `PTRACE_LISTEN`，让 group-stop 有精确语义（现在的实现够 `Ctrl-Z`/`fg` 用，但 `SIGSTOP` 与 `SIGCONT` 的边界不如 SEIZE 干净）
-* `/proc/<pid>/status` 的 `Uid:`/`Gid:` 行也做反翻译，让 `ps`/`top` 显示 root
-* 把 `/sdcard` 以只读方式暴露到 rootfs 的 `/mnt/host`
-* 多发行版（Debian / Alpine）与多 rootfs 并存
-* 文件系统双向互通（把 `/sdcard` bind 进 rootfs 的某个目录）
