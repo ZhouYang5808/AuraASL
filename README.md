@@ -1,0 +1,217 @@
+# AuraASL
+
+**Aura Android Subsystem of Linux** —— 在 Android 上无 root 运行 Ubuntu 24.04 LTS（arm64）的 WSL1 风格 Linux 子系统。
+
+不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
+
+当前版本 **1.31**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+
+## 特性
+
+- **无需 root**：应用沙箱内运行完整 Ubuntu 24.04 LTS arm64 rootfs，约 30 MB 基础包按需下载
+- **可用的 apt / dpkg**：`fakeroot` 语义仿真让包管理系统正常工作
+- **终端**：真实 PTY、xterm 子集（256 色、备用屏、回滚、复制粘贴、底部功能键）
+- **手机共享文件夹**（1.30+）：`内部存储/AuraASL` ↔ Linux `/mnt/phone`，双向实时直通，不复制、不占双份空间；`/sdcard` 映射整个内部存储
+- **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
+- **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
+- **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
+
+## 安装与使用
+
+### 安装
+
+从 `dist/` 或 Release 附件下载两个 APK：
+
+| 文件 | 应用 | 包名 |
+|---|---|---|
+| `auraasl-core-1.31.apk` | AuraASL 核心 | `com.auraasl.core` |
+| `auraasl-shell-1.31.apk` | AuraASL 终端 | `com.auraasl.shell` |
+
+两个 APK 使用同一签名，必须同时安装；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
+
+```bash
+adb install -r auraasl-core-1.31.apk
+adb install -r auraasl-shell-1.31.apk
+```
+
+### 三步开始
+
+1. 打开 **AuraASL 核心**，点「安装 / 修复 Ubuntu 24.04 (ARM64)」。
+   默认从清华镜像下载 `ubuntu-base-24.04.5-base-arm64.tar.gz`，失败自动切换中科大 / 官方源；也可以点「从本地 tar.gz 导入」使用自己准备的 Ubuntu base rootfs。
+2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
+3. 先执行 `apt update`，之后即可 `apt install <包名>`。
+
+### 手机共享文件夹
+
+1. 在 **AuraASL 核心** 中点击「手机共享文件夹（内部存储/AuraASL）」，在系统弹窗中允许存储权限。
+2. 手机 `内部存储/AuraASL` 与 Linux `/mnt/phone` 实时互通；手机上的系统「文件」、相册、微信、USB/MTP 里往该文件夹放文件，终端里 `ls /mnt/phone` 立即可见，反之亦然。
+3. Linux 中的 `/sdcard`、`/mnt/sdcard`、`/storage/emulated/0` 指向整个手机内部存储，可直接读写 `Download`、`DCIM` 等目录。
+
+注意：
+
+- `/mnt/phone` 是专用交换文件夹；`/sdcard` 是整个内部存储，执行 `rm` / `mv` 前请确认路径。
+- 共享存储是 Android FUSE，挂载属性 `noexec`：直接在其中 `chmod +x`、创建符号链接或执行二进制可能受限。需要运行的脚本或程序先 `cp` 到 `/root` 或 `/usr/local` 再执行。
+- 未授权存储权限时，`/mnt/phone`、`/sdcard` 仅为 rootfs 内的空目录，不映射、不影响其他功能。
+- 如果 `内部存储/AuraASL` 已是普通文件夹，会直接复用其中内容；若同名位置是普通文件，需先重命名或删除。
+
+### 系统「文件」中的 Linux 根目录
+
+系统文件管理器侧栏会出现 **AuraASL Linux 根目录**（SAF `DocumentsProvider`），可浏览整个 rootfs，并支持复制、移动、重命名、删除、用其他 App 打开编辑。绝对符号链接按 chroot 语义解析，不会逃逸到 Android 宿主路径。
+
+### 从旧版 WSL1 迁移
+
+旧版 `com.wsl1.core` 仍安装在同一设备上时（两版使用同一签名）：
+
+- 在核心界面点「从旧版 WSL1 导入旧环境」，将旧 rootfs 迁移到 `com.auraasl.core`；
+- 若迁移后缺少 npm 全局命令等文件，点「补回旧版缺少的文件（npm 等）」，仅增量拉取 `usr/local`、`usr/lib/node_modules`、`/root/.nvm`、`/root/.bashrc` 等目录，不删除现有文件。
+
+## 工作原理
+
+Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里不需要指令级翻译；缺的是**命名空间、权限语义和部分伪文件系统**。AuraASL 在监管进程里用 `seccomp` 只拦截翻译表内约 40 个系统调用，再由 `ptrace` 改写路径与返回值：
+
+| 问题 | 处理方式 |
+|---|---|
+| 应用没有 `chroot`，绝对路径会落到宿主根 | 入口改写 `openat` / `statx` / `newfstatat` / `mkdirat` / `renameat` / `unlinkat` 等路径参数，将 `/` 映射到 rootfs，并做 chroot 语义的 `..` 钳制 |
+| `PT_INTERP` 与 `#!` 在真实根下打开会 `ENOENT` | 拦截 `execve`：动态 ELF 改由 rootfs 的 `ld-linux-aarch64.so.1` 加载，脚本展开 shebang |
+| `readlink` / `getcwd` 会泄漏宿主路径 | 出口剥离 rootfs 前缀 |
+| 无 `CAP_CHOWN` / `CAP_SETUID` / `sys_admin` | `getuid` 返回 0，`chown`、`setuid`、`mount`、`chroot` 等假成功（fakeroot） |
+| `/proc`、`/sys`、`/dev` 在 rootfs 里为空 | 穿透到真实节点；`/proc/version`、`cpuinfo`、`meminfo`、`mounts` 等改为 rootfs 内合成文件 |
+| Android zygote 的 seccomp 白名单拦截 `rseq` 等调用 | 接管 `SIGSYS` 并改写为 `-ENOSYS`，让 glibc 走降级分支 |
+| 共享目录需要真实双向互通 | 路径翻译层将 guest 的 `/mnt/phone`、`/sdcard` 直接映射到宿主真实目录；`..` 按虚拟路径规范化，`dirfd` 与 `pwd` / `readlink` 同步反向还原 |
+| rootfs 缺少可用 DNS | 会话启动与网络变化时把当前网络的 DNS 写入 `/etc/resolv.conf` |
+
+架构：
+
+```
+┌────────────── AuraASL 终端 (com.auraasl.shell) ──────────────┐
+│  TerminalView / TerminalEmulator   底部功能键 / 诊断          │
+│          │  PTY master fd（AIDL SessionHandle）              │
+└──────────┼───────────────────────────────────────────────────┘
+           ▼
+┌────────────── AuraASL 核心 (com.auraasl.core, :core) ────────┐
+│  CoreService（前台服务，signature 权限）                      │
+│    ├ RootfsManager   下载 / 解包 / rootfs 补丁 / 共享目录    │
+│    └ Native.startSession() → spawn 队列（监管线程内 fork）    │
+│          ┌────────────────────────────────────────────┐      │
+│          │ 监管线程 (super.c)：seccomp 过滤 + ptrace    │      │
+│          │ 入口改路径 / 替换 exec / 假成功 / 出口修值   │      │
+│          └────────────────┬───────────────────────────┘      │
+│                           ▼                                  │
+│          bash → apt → dpkg → …（运行于 <files>/rootfs）      │
+└──────────────────────────────────────────────────────────────┘
+```
+
+关键设计点：
+
+- **监管线程自己 `fork`**：ptrace 归属是线程而非进程，`PTRACE_TRACEME` 之后只有执行 `fork()` 的同一线程能 `wait` 到子进程。
+- **self-pipe 唤醒**：`SIGCHLD` 处理器向 pipe 写一字节，监管线程 `poll` 后非阻塞 `waitpid(WNOHANG)` 收割；不依赖 `signalfd`（ART 进程内其他 Java 线程不会屏蔽 `SIGCHLD`）。
+- **只拦关心的 syscall**：`seccomp-bpf` 对翻译表之外的调用直接 `ALLOW`，`read` / `write` / `mmap` / `futex` 等高频调用不产生停点。
+- **多线程/子进程**：开启 `PTRACE_O_TRACECLONE/FORK/VFORK/EXEC`，新建任务继承会话并重设 ptrace 选项。
+- **栈上临时区**：改写后的路径直接写入 tracee 栈顶下方未使用区域，不注入额外系统调用。
+
+## 构建
+
+依赖：JDK 17+、Android SDK（platform 34、build-tools 34.0.0）、NDK `26.1.10909125`、CMake ≥ 3.18。
+
+```bash
+./build.sh            # debug 构建
+./build.sh release    # release 构建（沿用同一 debug key 签名，便于自签安装）
+```
+
+构建脚本会先运行 host 侧检查，再产出 `dist/auraasl-core.apk` 和 `dist/auraasl-shell.apk`：
+
+- `core/src/test/test_path.c`：路径翻译单元测试（绝对/相对路径、`..` 钳制、`/proc` `/sys` `/dev` 穿透、共享目录映射、反翻译）
+- `core/src/test/test_audit.c`：`NETLINK_AUDIT` 假 EAFNOSUPPORT 约定
+- `core/src/test/test_supervisor_wake.c`：ART 多线程环境下 self-pipe 唤醒回归测试
+- `core/src/test/test_seccomp_sigsys.c`：`SIGSYS` → `-ENOSYS` 兜底回归测试
+- `core/src/test/bench_layers.c`：路径翻译分层基准（仅打印）
+- `tools/termtest/.../SnapshotTest.java`：终端快照与回滚定位（纯 JVM）
+- `tools/check_syscalls.py`：用 NDK 头文件核对翻译表，防止系统调用号冲突
+
+也可以直接用 Android Studio 打开仓库根目录（Gradle 8.9 + AGP 8.5.2）。
+
+## 已知限制
+
+| 限制 | 说明 |
+|---|---|
+| `targetSdk = 28` | Android 10 起 SELinux 禁止 `untrusted_app_29+` 执行应用私有目录中的文件，而 AuraASL 必须从 rootfs `exec` Ubuntu ELF。保持在 `untrusted_app_27` 域（与 Termux 相同做法）。因此无法上架 Google Play，侧载与 Android 14 运行不受影响 |
+| 不是真 root | 全部为应用沙箱内的用户态仿真。`chown` 只改变“看起来的”属主，`/proc/sys` 写入只落到仿真文件，`mknod` 设备节点不实际创建 |
+| 无独立 PID / mount 命名空间 | 不能运行 systemd 等需要特权或真挂载的服务管理器；普通后台进程、shell 脚本可用 |
+| 仅 arm64 | 不支持 32 位（armeabi-v7a）；rootfs 为 arm64 |
+| 共享目录为 FUSE | `noexec`、不支持符号链接/权限位语义；跨文件系统 `mv` 会退化为复制加删除 |
+| DNS | 当前直接使用 Android 上报的 DNS。部分移动网络下运营商 DNS 从应用内不可达，可手动修改 `/etc/resolv.conf`（如 `nameserver 223.5.5.5`、`nameserver 119.29.29.29`） |
+| 截屏/录屏 | 终端页允许截屏；旧版本受密码输入类型影响被系统当作安全键盘，现使用 `TYPE_NULL` 输入方式 |
+| 作业控制 | 最小实现：`Ctrl-Z`、`fg`、`bg`、`jobs` 与 `kill -STOP` 可用 |
+
+## 排查问题
+
+查看日志：
+
+```bash
+adb logcat -s AuraASL:* auraasl-core:* auraasl-shell:* AuraRootfs:* AuraLegacy:*
+```
+
+- 终端 4 秒内收不到任何输出，会自动把核心进程最近的日志贴到屏幕上，无需 adb。
+- 终端底部「诊断」键会输出当前所有访客进程的状态（`state`、`wchan`、`syscall`）；`state=T` 表示被停住，`wchan=sk_wait_data` 表示在等待网络数据。
+- 个别 ROM 上 seccomp 行为异常时，可强制退回全量 ptrace 模式：
+
+```bash
+adb shell setprop debug.auraasl.seccomp 0
+# 重启 AuraASL 核心进程后生效
+```
+
+常见现象：
+
+| 现象 | 处理 |
+|---|---|
+| `cd /mnt/phone` 报 `No such file or directory` | 确认核心 APK 为 1.31，覆盖安装后彻底结束两个 App 并新建会话 |
+| `ping` 能解析域名，`git` / `curl` 报 `Could not resolve host` | DNS 服务器不可达或超时，修改 `/etc/resolv.conf`（见“已知限制”中的 DNS 一条） |
+| 迁移后 `codebuddy` 等命令 `command not found` | 核心界面点「补回旧版缺少的文件（npm 等）」，并确认 `/root/.bashrc` 中 PATH 未被覆盖 |
+| 终端整页无输出 | 查看 4 秒后屏幕上的核心日志，或按第「排查问题」中的 logcat 过滤查看 |
+| 命令在共享目录里 `Permission denied` | 共享存储 `noexec`，先复制到 `/root` 再 `chmod +x` |
+
+## 版本与更新日志
+
+当前版本 **1.31**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+
+## 目录结构
+
+```
+core/                                  AuraASL 核心 APK
+  src/main/aidl/com/auraasl/core/      IAuraCore / IPrepareCallback / SessionHandle
+  src/main/java/com/auraasl/core/
+    CoreService.java                   前台服务 + AIDL 实现
+    RootfsManager.java                 下载 / 解包 / 补丁 / 运行期伪文件 / 共享目录
+    SharedFolders.java                 内部存储/AuraASL 共享目录管理
+    TarExtractor.java                  流式 tar 解包（检查结束块）
+    LegacyImporter.java                旧版 WSL1 环境迁移与补全
+    RootfsProvider.java                SAF 文档提供者（AuraASL Linux 根目录）
+    Native.java                        JNI 入口
+    MainActivity.java                  核心控制界面
+  src/main/cpp/
+    super.c                            ptrace 监管主循环 + 系统调用表 + seccomp
+    path.c                             命名空间 / 共享目录翻译（可 host 单测）
+    mem.c                              tracee 内存读写与栈上临时区
+    elf.c                              PT_INTERP / shebang 解析与 exec 计划
+    session.c                          spawn 队列 / PTY / 会话生命周期
+    log.c                              logcat + 进程内日志环形缓冲区
+    jni.c                              JNI 绑定
+  src/test/                            host 侧单元测试与基准
+
+shell/                                 AuraASL 终端 APK
+  src/main/java/com/auraasl/shell/
+    TerminalActivity.java              会话生命周期 + 底部功能键
+    TerminalView.java                  渲染 / 输入 / 回滚
+    TerminalEmulator.java              VT100/xterm 子集解析
+    CoreClient.java                    AIDL 绑定
+    Pty.java                           窗口大小 ioctl
+  src/main/cpp/pty.c
+
+tools/                                 构建辅助（静态探针、系统调用表检查、终端测试）
+dist/                                  构建产物与发布包
+CHANGELOG.md                           版本更新日志
+```
+
+## 参与贡献
+
+欢迎提交 Issue 与 Pull Request：报告问题时请附上机型、Android 版本、APK 版本（`AuraASL/1.31` 构建串）以及相关 logcat 输出。

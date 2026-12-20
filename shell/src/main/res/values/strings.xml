@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AuraASL 终端</string>
+    <string name="terminal">终端</string>
+    <string name="connect">连接 AuraASL 核心</string>
+    <string name="open_term">打开 Ubuntu 终端</string>
+    <string name="core_missing">未找到 AuraASL 核心服务，请先安装并打开「AuraASL 核心」完成 Ubuntu 24.04 安装。</string>
+</resources>
