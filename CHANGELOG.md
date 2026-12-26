@@ -2,7 +2,7 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：**1.33**（versionCode 33，构建串 `AuraASL/1.33 (built Dec 26 2026 21:49:14)`）
+- 最新版本：**1.33**（versionCode 33，构建串 `AuraASL/1.33 (built Dec 26 2026 23:01:20)`）
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
@@ -12,6 +12,15 @@
 ## 1.33 — 2026-12-26
 
 **性能优化（第二轮）：seccomp 参数门控减少停点、exec 计划整块写入、干净路径快通道、终端输出与绘制快速路径。**
+
+**同版本号 1.33 重建修复（原 1.33 预发行版打不开 bash）**：
+
+- 现象：会话能启动，但 `init: bash 没起来，改用内置 shell。`，随后 `init: read(0) 失败 errno=5`、界面「会话已结束」。
+- 根因 1（seccomp 门控叶漏放行未登记号）：`seccomp_filter.c` 的门控叶把 `JEQ nr` 的**不匹配**分支也指向了叶尾的 `RET else`。对 `else_action=TRACE` 的 `mknodat(33)` 叶，未登记号 31（`ioprio_get`）、32（`flock`）落入该叶时拿到 `SECCOMP_RET_TRACE` 而不是 `ALLOW`，`seccomp_audit()` 必然判「未登记号没放行」失败并把整套退回全量 ptrace。
+  - 修复：门控叶末尾增加一条 `RET ALLOW`，`JEQ nr` 不匹配直接跳到它（单门控 6→7 条、双门控 9→10 条）；`test_seccomp_filter` 补测门控旁未登记号（31/32/34/197/199/299/301 及真内核 999/1999）必须 ALLOW。
+- 根因 2（全量 ptrace 模式 exec 后入口/出口错位）：退回全量 ptrace 后，`PTRACE_EVENT_EXEC` 停点被当成取代了 `execve` 的出口停，`handle_event` 把 `stage` 清 0；实际内核在 EXEC 事件解除后还会补一个 `execve` 的 syscall-exit 停，于是该 tid 从此每次入口停都不翻译、出口停反而跑 `entry_stop`，延迟的 `exit_stop`（如 `K_GETUID`/`K_READLINK`）把下一个 syscall 的 x0 改成 0 或返回长度（fd/dirfd/指针被踩坏），bash 无法启动。
+  - 修复：全量 ptrace 模式下改用 Linux 5.3+ 的 `PTRACE_GET_SYSCALL_INFO` 由内核报告入口/出口（老内核仍退回 `stage` 交替），EXEC 事件保持 `stage=1` 等 execve 自己的出口停；新增 `core/src/test/test_syscall_stage.c`（已接入 `build.sh`）验证 EXEC 后序列不错位。
+- 两个 APK 签名不变（`9a3c4075…07252c`），可直接覆盖安装；版本号仍为 1.33（versionCode 33）。
 
 - seccomp-bpf 参数门控（`seccomp_filter.h/.c` 扩展）：
   - 规则支持 1～2 个参数条件（`(args[i] & mask) == val`）：命中给动作，未命中走 `else`（`ALLOW` 或 `TRACE`），仍保持按 syscall 号二分。
@@ -40,7 +49,7 @@
 - 测试与基准：
   - 新增 `core/src/test/test_mem.c`（批量读指针/字符串、跨页与超长回退、字符串池写回、指针数组一次写）。
   - 新增 `core/src/test/test_elf.c`（用宿主自身动态 ELF 构造假 rootfs：动态 ELF、脚本嵌套 ld.so、缺失解释器静态分支、超长 argv 回退、libpath 缓存）。
-  - `test_seccomp_filter.c` 新增门控用例与真内核验证；`test_path.c` 新增干净路径 17 个特例、5000 条随机路径校验与 detranslate 原地改写；`SnapshotTest` 新增整块与逐字节喂入一致性、5 列待折行测试；`bench_layers.c` 新增第 4 层 exec argv 批量读写基准（12 个字符串：读 3.20→1.47 µs/批，写 3.07→0.28 µs/批）。
+  - `test_seccomp_filter.c` 新增门控用例、门控旁未登记号必须 ALLOW 的用例与真内核验证；`test_path.c` 新增干净路径 17 个特例、5000 条随机路径校验与 detranslate 原地改写；`SnapshotTest` 新增整块与逐字节喂入一致性、5 列待折行测试；`bench_layers.c` 新增第 4 层 exec argv 批量读写基准（12 个字符串：读 3.20→1.47 µs/批，写 3.07→0.28 µs/批）；新增 `test_syscall_stage.c` 覆盖全量 ptrace 的 EXEC 后入口/出口判定。
   - 两个 APK 签名不变，可直接覆盖安装。
 
 ## 1.32 — 2026-12-24

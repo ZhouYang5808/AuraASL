@@ -85,6 +85,20 @@ if command -v gcc >/dev/null 2>&1; then
       -o /tmp/auraasl_test_secf
   timeout 30 /tmp/auraasl_test_secf
 
+  # 全量 ptrace 模式的入口/出口判定（1.33 修复）：EXEC 事件后内核仍会补
+  # execve 的出口停，必须用 PTRACE_GET_SYSCALL_INFO 分清，不能靠 stage 交替
+  gcc -O1 -Wall -Wextra core/src/test/test_syscall_stage.c -o /tmp/auraasl_test_stage
+  set +e
+  timeout 30 /tmp/auraasl_test_stage
+  STAGE_RC=$?
+  set -e
+  if [ "$STAGE_RC" -eq 77 ]; then
+    echo "（跳过：当前环境不允许 ptrace）"
+  elif [ "$STAGE_RC" -ne 0 ]; then
+    echo "全量 ptrace 入口/出口判定测试失败（rc=$STAGE_RC）"
+    exit "$STAGE_RC"
+  fi
+
   # tracee 内存批量读写（1.33）：argv 指针数组 / 多串一次 readv、字符串池一次 writev
   gcc -O1 -Wall -Wextra -DWSL1_HOSTTEST -I core/src/main/cpp \
       core/src/main/cpp/mem.c core/src/test/test_mem.c -o /tmp/auraasl_test_mem

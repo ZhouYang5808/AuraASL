@@ -6,7 +6,8 @@
  *   内部节点：JGT pivot, near, far —— 先展开较小子树，远的一侧偏移 = 较小子树长度
  *   叶子（无门控）：JEQ nr; RET action; RET ALLOW
  *   叶子（1 个参数门控）：
- *       JEQ nr → 检查 args[g] & mask == val → RET action，否则 RET else
+ *       JEQ nr → 不匹配跳到末尾 RET ALLOW（未登记的号必须放行）
+ *       → 检查 args[g] & mask == val → RET action，否则 RET else
  *   叶子（2 个参数门控）：同上，多一组 LD/AND/JEQ
  * 所有分支最终都是 RET，不存在落空。
  */
@@ -32,8 +33,8 @@ static uint32_t action_ret(int action, int data)
 
 static int leaf_size(const struct wsf_entry *e)
 {
-    if (e->gate == WSF_GATE_ARG2) return 9;
-    if (e->gate == WSF_GATE_ARG) return 6;
+    if (e->gate == WSF_GATE_ARG2) return 10;
+    if (e->gate == WSF_GATE_ARG) return 7;
     return 3;
 }
 
@@ -50,17 +51,29 @@ static int emit_leaf(struct wsf_builder *b, const struct wsf_entry *e)
         uint32_t else_ret = (e->else_action == WSF_ELSE_TRACE)
                           ? (uint32_t)SECCOMP_RET_TRACE : (uint32_t)SECCOMP_RET_ALLOW;
         const uint32_t args_off = (uint32_t)offsetof(struct seccomp_data, args);
+        /*
+         * 门控叶的两条 RET：else 放在 ret 之后，最后再放一条 RET ALLOW。
+         *
+         * 1.33 初版把 JEQ nr 的不匹配分支也引到 RET else —— 对
+         * else_action=TRACE 的 mknodat(33) 来说，二分树凡是落到这个叶子
+         * 的未登记号（实测 31 ioprio_get、32 flock）都会变成 TRACE 而不是
+         * ALLOW，seccomp_audit() 必然判"未登记号没放行"并退回全量 ptrace。
+         * 未登记的号必须原样放行，和"无门控叶"的语义保持一致。
+         */
+        int else_idx = two ? 8 : 5;
+        int allow_idx = need - 1;          /* 最后一条 RET ALLOW */
 
-        /* JEQ nr：不匹配直接落到最后一条 RET else */
+        /* JEQ nr：匹配继续查参数；不匹配直接跳到末尾 RET ALLOW */
         b->f[i] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
                                                (uint32_t)e->nr, 0,
-                                               (uint8_t)(need - 2));
+                                               (uint8_t)(allow_idx - 1));
         b->f[i + 1] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
                                                    args_off + (uint32_t)e->gate_arg * 8u);
         b->f[i + 2] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
                                                    e->gate_mask);
         b->f[i + 3] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
-                                                   e->gate_val, 0, two ? 4 : 1);
+                                                   e->gate_val, 0,
+                                                   (uint8_t)(else_idx - 4));
         if (two) {
             b->f[i + 4] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
                                                        args_off + (uint32_t)e->gate2_arg * 8u);
@@ -74,6 +87,8 @@ static int emit_leaf(struct wsf_builder *b, const struct wsf_entry *e)
             b->f[i + 4] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, ret);
             b->f[i + 5] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, else_ret);
         }
+        b->f[i + allow_idx] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K,
+                                                           SECCOMP_RET_ALLOW);
         b->n += need;
         return i;
     }

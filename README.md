@@ -124,7 +124,8 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `core/src/test/test_audit.c`：`NETLINK_AUDIT` 假 EAFNOSUPPORT 约定
 - `core/src/test/test_supervisor_wake.c`：ART 多线程环境下 self-pipe 唤醒回归测试
 - `core/src/test/test_seccomp_sigsys.c`：`SIGSYS` → `-ENOSYS` 兜底回归测试
-- `core/src/test/test_seccomp_filter.c`：seccomp 过滤器逐条核对与真内核验证（含参数门控）
+- `core/src/test/test_seccomp_filter.c`：seccomp 过滤器逐条核对与真内核验证（含参数门控；门控旁未登记号必须 ALLOW）
+- `core/src/test/test_syscall_stage.c`：全量 ptrace 模式下 `PTRACE_EVENT_EXEC` 之后的入口/出口判定回归测试（`PTRACE_GET_SYSCALL_INFO`）
 - `core/src/test/test_mem.c`：tracee 内存批量读写回归测试
 - `core/src/test/test_elf.c`：exec 计划构建测试（一次 open 探测、字符串池一次写入、脚本嵌套 ld.so、超长 argv 回退）
 - `core/src/test/bench_layers.c`：分层基准（读串、线程状态查找、exec argv 批量读写，仅打印）

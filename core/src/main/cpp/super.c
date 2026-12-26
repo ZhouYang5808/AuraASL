@@ -1242,11 +1242,18 @@ static void handle_event(pid_t tid, int event, struct tstate *ts)
             WLOG("exec 完成 tid=%d（newborn=%d，等它的 attach SIGSTOP）",
                  (int)tid, ts ? ts->newborn : -1);
         /*
-         * execve 的"出口停"被这个事件停取代了，所以状态必须手动归零，
-         * 否则新程序的第一个 syscall 会被当成出口停处理。
+         * execve 的 syscall-exit 停并没有被 EXEC 事件停取代：事件解除后
+         * 内核还会补一个 sig==SIGTRAP|0x80 的出口停（entry_stop 已经
+         * 把 stage 置 1）。这里保持 stage=1 表示"还在等 execve 的出口停"；
+         * 之后那次出口停按出口处理，状态自然回到 0。
+         *
+         * 以前这里把 stage 清 0 并以为下一个停点是入口，结果从 execve
+         * 出口停开始全部入口/出口错位（全量 ptrace 模式下把下一个 syscall
+         * 的 x0 踩坏）。现在全量分支优先用 PTRACE_GET_SYSCALL_INFO 判
+         * 入口/出口，stage 只是老内核的退路，清 0 反而会让退路错位。
          */
         if (ts) {
-            ts->stage = 0;
+            ts->stage = 1;
             ts->expect = 0;
             ts->fix_kind = K_NONE;
             /*
@@ -1273,6 +1280,44 @@ static void handle_event(pid_t tid, int event, struct tstate *ts)
 static void resume_cont(pid_t pid)
 {
     ptrace(g_cfg.seccomp ? PTRACE_CONT : PTRACE_SYSCALL, pid, 0, 0);
+}
+
+/*
+ * 全量 ptrace 模式下判定一个 (SIGTRAP|0x80) 停点是入口还是出口。
+ *
+ * 返回 1 = 识别成功（*is_exit 给出 0 入口 / 1 出口，
+ * 成功时同时把 ts->stage 校准到对应状态）；
+ * 返回 0 = 内核不支持（Linux < 5.3）或停点不是普通 syscall 停，
+ * 调用方退回 ts->stage 交替计数。
+ *
+ * 为什么不能再用"入口/出口严格交替"假设：
+ *   PTRACE_EVENT_EXEC 之后内核还会补一个 execve 自己的 syscall-exit 停
+ *   （1.33 之前默认走 seccomp 模式，这条路径不产生 syscall 停，所以没暴露）。
+ *   1.33 自检失败退回全量 ptrace 时，handle_event(EXEC) 把 stage 置 0，
+ *   紧接着那个出口停被当成入口（紧接着又轮到入口当出口），从此该 tid
+ *   的每次入口停都不翻译、每次出口停反而跑 entry_stop —— 延迟的
+ *   exit_stop（如 K_GETUID）把下一个 syscall 的 x0 直接改成 0 或返回长度，
+ *   参数（fd/dirfd/指针）被踩坏，bash 就在这时起不来。
+ *   PTRACE_GET_SYSCALL_INFO 由内核直接报 op，任何信号/事件/重启都不会错位。
+ */
+static int syscall_stop_is_exit(pid_t pid, struct tstate *ts, int *is_exit)
+{
+    struct ptrace_syscall_info si;
+
+    memset(&si, 0, sizeof(si));
+    if (ptrace(PTRACE_GET_SYSCALL_INFO, pid, (void *)sizeof(si), &si) < 0)
+        return 0;
+    if (si.op == PTRACE_SYSCALL_INFO_ENTRY) {
+        *is_exit = 0;
+        ts->stage = 1;
+        return 1;
+    }
+    if (si.op == PTRACE_SYSCALL_INFO_EXIT) {
+        *is_exit = 1;
+        ts->stage = 0;
+        return 1;
+    }
+    return 0;
 }
 
 /*
@@ -1414,15 +1459,16 @@ static void handle_stop(pid_t pid, int status)
             }
             ptrace(PTRACE_CONT, pid, 0, 0);
         } else {
-            if (ts->stage == 0) {
-                ts->stage = 1;
-                entry_stop(pid, ts);
-                ptrace(PTRACE_SYSCALL, pid, 0, 0);
-            } else {
-                ts->stage = 0;
-                exit_stop(pid, ts);
-                ptrace(PTRACE_SYSCALL, pid, 0, 0);
+            int is_exit = 0;
+
+            if (!syscall_stop_is_exit(pid, ts, &is_exit)) {
+                /* 老内核没有 GET_SYSCALL_INFO：退回交替计数 */
+                if (ts->stage == 0) { ts->stage = 1; is_exit = 0; }
+                else { ts->stage = 0; is_exit = 1; }
             }
+            if (!is_exit) entry_stop(pid, ts);
+            else exit_stop(pid, ts);
+            ptrace(PTRACE_SYSCALL, pid, 0, 0);
         }
         return;
     }

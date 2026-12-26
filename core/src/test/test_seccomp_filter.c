@@ -236,6 +236,37 @@ static void test_interp(void)
                   "门控表里的普通 TRACE 不受影响");
             check(wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, 99, NULL) == ACT_ALLOW,
                   "门控表里未登记号 -> ALLOW");
+
+            /*
+             * 门控叶里的"系统调用号不匹配"也必须放行。
+             *
+             * 1.33 初版把 JEQ nr 的不匹配分支引到 RET else，于是紧挨着
+             * mknodat(33) / socket(198) / 300 这些门控楼的未登记号（31/32/
+             * 34/197/199/299/301）会拿到门控的 else 动作（TRACE），
+             * seccomp_audit() 因此在条目 31 上判失败、整套退回全量 ptrace。
+             */
+            {
+                static const int near_nr[] = {
+                    31, 32, 34, 197, 199, 299, 301, 54, 55, 57, 58,
+                };
+                for (size_t i = 0; i < sizeof(near_nr) / sizeof(near_nr[0]); i++) {
+                    int nr = near_nr[i];
+                    uint32_t a = wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, nr, NULL);
+                    if (a != ACT_ALLOW) {
+                        printf("FAIL: 门控叶旁的未登记号 nr=%d got=0x%x（应为 ALLOW）\n",
+                               nr, a);
+                        fails++;
+                    }
+                }
+                /* 不管参数是什么，未登记的号都不能被门控逻辑带跑 */
+                uint32_t chr[6] = { 0, 0, 0x2000, 0, 0, 0 };
+                uint32_t aud[6] = { 16, 0, 9, 0, 0, 0 };
+                if (wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, 32, chr) != ACT_ALLOW ||
+                    wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, 199, aud) != ACT_ALLOW) {
+                    printf("FAIL: 未登记号即使参数与门控命中形状相同也必须 ALLOW\n");
+                    fails++;
+                }
+            }
         }
     }
 
@@ -278,6 +309,20 @@ static void test_interp(void)
                     bad++;
             }
             check(bad == 0, "大表：其余 80 条普通规则动作全部正确");
+
+            /* 大表里所有未登记号（含紧挨门控条的号）必须全部 ALLOW */
+            bad = 0;
+            for (int nr = 0; nr < 1024; nr++) {
+                if (nr == 56 || nr == 221 || nr == 439) continue;
+                if ((nr >= 20 && nr < 20 + 80 * 5 && (nr - 20) % 5 == 0)) continue;
+                uint32_t a = wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, nr, NULL);
+                if (a != ACT_ALLOW) {
+                    bad++;
+                    if (bad <= 3)
+                        printf("FAIL: 大表未登记 nr=%d got=0x%x（应为 ALLOW）\n", nr, a);
+                }
+            }
+            check(bad == 0, "大表：未登记号全部 ALLOW");
         }
     }
 }
@@ -350,6 +395,15 @@ static void test_kernel(void)
         errno = 0;
         r = syscall(1001, 3L, 1L, 0L, 0L, 0L, 0L);
         if (r != -1 || errno != ENOSYS) _exit(17);
+
+        /* 6) 门控条旁边的未登记号 999 / 1999：必须放行到内核 -> ENOSYS
+         *    （1.33 初版这里会被门控叶的 else 动作带成 TRACE/ERRNO0） */
+        errno = 0;
+        r = syscall(999, 0L, 0L, 0L, 0L, 0L, 0L);
+        if (r != -1 || errno != ENOSYS) _exit(18);
+        errno = 0;
+        r = syscall(1999, 0L, 0L, 0L, 0L, 0L, 0L);
+        if (r != -1 || errno != ENOSYS) _exit(19);
 
         _exit(0);
     }
