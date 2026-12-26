@@ -46,7 +46,6 @@ public class TerminalView extends View {
 
     private int scrollOffset;          // 0 = 最底部
 
-    private final StringBuilder sb = new StringBuilder(256);
     private float lastTouchY;
     private boolean dragging;
     private float downY, downX;
@@ -189,6 +188,34 @@ public class TerminalView extends View {
     private char[] snapText;
     private short[] snapFg, snapBg, snapAttr;
     private final int[] snapMeta = new int[8];
+    /* drawRow 复用缓冲：避免每个颜色段都 StringBuilder + String 分配 */
+    private char[] textBuf = new char[128];
+    private final char[] oneChar = new char[1];
+    /* Paint 状态缓存：属性没变就不再跨 JNI 调 setter */
+    private int paintColor = Integer.MIN_VALUE;
+    private boolean paintBold, paintUnder, paintStrike;
+
+    private void usePaint(int color, int attr) {
+        if (color != paintColor) {
+            paint.setColor(color);
+            paintColor = color;
+        }
+        boolean b = (attr & TerminalEmulator.A_BOLD) != 0;
+        if (b != paintBold) {
+            paint.setFakeBoldText(b);
+            paintBold = b;
+        }
+        boolean u = (attr & TerminalEmulator.A_UNDERLINE) != 0;
+        if (u != paintUnder) {
+            paint.setUnderlineText(u);
+            paintUnder = u;
+        }
+        boolean st = (attr & TerminalEmulator.A_STRIKE) != 0;
+        if (st != paintStrike) {
+            paint.setStrikeThruText(st);
+            paintStrike = st;
+        }
+    }
 
     @Override
     protected void onDraw(Canvas canvas) {
@@ -224,12 +251,9 @@ public class TerminalView extends View {
                 int i = cy * stride + cx;
                 bgPaint.setColor(0xFF7FBF5F);
                 canvas.drawRect(cx * cellW, cy * cellH, (cx + 1) * cellW, (cy + 1) * cellH, bgPaint);
-                paint.setColor(TerminalEmulator.DEFAULT_BG);
-                paint.setFakeBoldText(false);
-                paint.setUnderlineText(false);
-                paint.setStrikeThruText(false);
-                canvas.drawText(String.valueOf(snapText[i]), cx * cellW,
-                        cy * cellH - ascent, paint);
+                usePaint(TerminalEmulator.DEFAULT_BG, 0);
+                oneChar[0] = snapText[i];
+                canvas.drawText(oneChar, 0, 1, cx * cellW, cy * cellH - ascent, paint);
             }
         }
     }
@@ -265,13 +289,26 @@ public class TerminalView extends View {
             while (x + run < count && fg[base + x + run] == f && attr[base + x + run] == a) run++;
 
             if ((a & TerminalEmulator.A_INVISIBLE) == 0) {
-                sb.setLength(0);
+                if (textBuf.length < run) textBuf = new char[run];
+                int n = 0;
+                boolean hasGlyph = false;
                 for (int i = 0; i < run; i++) {
                     char ch = text[base + x + i];
                     if (ch == 0) continue;             // 宽字符占位
-                    sb.append(ch);
+                    textBuf[n++] = ch;
+                    if (ch != ' ') hasGlyph = true;
                 }
-                if (sb.length() > 0) {
+                /*
+                 * 纯空白的段不画（空格字形没有像素；下划线/删除线会画线，单独保留）。
+                 * 终端一行 80 列里大半是尾部空白，跳过能省掉大量无意义的 drawText。
+                 */
+                boolean lineAttr = (a & (TerminalEmulator.A_UNDERLINE
+                        | TerminalEmulator.A_STRIKE)) != 0;
+                /* 尾部空白没有任何像素：Monospace 下不需要为它们排字形 */
+                if (!lineAttr) {
+                    while (n > 0 && textBuf[n - 1] == ' ') n--;
+                }
+                if (n > 0 && (hasGlyph || lineAttr)) {
                     int color = f == TerminalEmulator.COLOR_DEFAULT ? TerminalEmulator.DEFAULT_FG
                             : TerminalEmulator.PALETTE[f & 0xFF];
                     if ((a & TerminalEmulator.A_REVERSE) != 0) {
@@ -280,14 +317,8 @@ public class TerminalView extends View {
                                 : TerminalEmulator.PALETTE[b2 & 0xFF];
                     }
                     if ((a & TerminalEmulator.A_BOLD) != 0) color = brighten(color);
-                    paint.setColor(color);
-                    paint.setFakeBoldText((a & TerminalEmulator.A_BOLD) != 0);
-                    paint.setUnderlineText((a & TerminalEmulator.A_UNDERLINE) != 0);
-                    paint.setStrikeThruText((a & TerminalEmulator.A_STRIKE) != 0);
-                    canvas.drawText(sb.toString(), x * cellW, top - ascent, paint);
-                    paint.setFakeBoldText(false);
-                    paint.setUnderlineText(false);
-                    paint.setStrikeThruText(false);
+                    usePaint(color, a);
+                    canvas.drawText(textBuf, 0, n, x * cellW, top - ascent, paint);
                 }
             }
             x += run;

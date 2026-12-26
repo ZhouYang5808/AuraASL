@@ -329,6 +329,60 @@ int main(void) {
         strcpy(g_cfg.rootfs, "/data/rootfs");
     }
 
+    printf("[clean-fast-path]\n");
+    {
+        char out[WSL1_MAXPATH * 2], canon[WSL1_MAXPATH], expectb[WSL1_MAXPATH * 2];
+        static const char *cases[] = {
+            "/", "/etc", "/etc/passwd", "/usr/lib/aarch64-linux-gnu/libc.so.6",
+            "/a/./b", "/a/../b", "/a//b", "/a/b/", "/a/b/..", "/...", "/.hidden",
+            "/a/.hidden/..", "/..", "/.", "/a/../../b", "//", "/a/b//c", "/a/.../..",
+        };
+        for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+            wpath_canon(cases[k], canon, sizeof(canon));
+            snprintf(expectb, sizeof(expectb), "%s%s", g_cfg.rootfs, canon);
+            wpath_translate(0, cases[k], out, sizeof(out));
+            CHECK(strcmp(out, expectb) == 0, "clean/不规则路径 %s -> %s (want %s)",
+                  cases[k], out, expectb);
+        }
+        /* 随机路径：干净快通道与"先 canon 再拼"逐条一致 */
+        unsigned rng = 12345u;
+        for (int it = 0; it < 5000; it++) {
+            char path[512];
+            size_t o = 0;
+            path[o++] = '/';
+            int nseg = 1 + (int)(rng % 6);
+            for (int sg = 0; sg < nseg; sg++) {
+                rng = rng * 1103515245u + 12345u;
+                static const char *names[] = { "aa", "bb", "cc", "dd", ".", "..", "e.txt", "" };
+                const char *nm = names[(rng >> 8) % 8];
+                size_t l = strlen(nm);
+                if (o + l + 2 >= sizeof(path)) break;
+                memcpy(path + o, nm, l); o += l;
+                if (sg + 1 < nseg) path[o++] = '/';
+            }
+            path[o] = 0;
+            wpath_canon(path, canon, sizeof(canon));
+            snprintf(expectb, sizeof(expectb), "%s%s", g_cfg.rootfs, canon);
+            wpath_translate(0, path, out, sizeof(out));
+            if (strcmp(out, expectb) != 0) {
+                CHECK(0, "随机路径 %s -> %s (want %s)", path, out, expectb);
+                break;
+            }
+        }
+        /* detranslate 共享目录（1.33 改成原地右移，不再经过临时缓冲） */
+        strcpy(g_cfg.shared, "/storage/emulated/0/AuraASL");
+        {
+            char sb[256];
+            strcpy(sb, "/storage/emulated/0/AuraASL/Documents/x.txt");
+            wpath_detranslate(sb);
+            CHECK(strcmp(sb, "/mnt/phone/Documents/x.txt") == 0, "detranslate shared -> %s", sb);
+            strcpy(sb, "/storage/emulated/0/AuraASL");
+            wpath_detranslate(sb);
+            CHECK(strcmp(sb, "/mnt/phone") == 0, "detranslate shared root -> %s", sb);
+        }
+        g_cfg.shared[0] = 0;
+    }
+
     printf("[canon]\n");
     {
         char out[512];

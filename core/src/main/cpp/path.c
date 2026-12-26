@@ -43,11 +43,61 @@ static void join2(const char *a, const char *b, char *out, size_t cap)
     memcpy(out + al, b, bl + 1);
 }
 
-static void copy_str(const char *s, char *out, size_t cap)
+static void copy_n(const char *s, size_t n, char *out, size_t cap)
 {
-    size_t n = strlen(s);
     if (n + 1 > cap) n = cap ? cap - 1 : 0;
     if (cap) { memcpy(out, s, n); out[n] = 0; }
+}
+
+static void copy_str(const char *s, char *out, size_t cap)
+{
+    copy_n(s, strlen(s), out, cap);
+}
+
+/* 目录 + "/" + 文件 拼进 out（热路径上不做 snprintf） */
+static void join_dir_file(const char *dir, const char *file, char *out, size_t cap)
+{
+    size_t dl = strlen(dir), fl = strlen(file);
+    if (dl + 1 + fl + 1 > cap) { if (cap) out[0] = 0; return; }
+    memcpy(out, dir, dl);
+    out[dl] = '/';
+    memcpy(out + dl + 1, file, fl + 1);
+}
+
+static void join3(const char *a, const char *b, const char *c, char *out, size_t cap)
+{
+    size_t al = strlen(a), bl = strlen(b), cl = strlen(c);
+    if (al + bl + cl + 1 > cap) { if (cap) out[0] = 0; return; }
+    memcpy(out, a, al);
+    memcpy(out + al, b, bl);
+    memcpy(out + al + bl, c, cl + 1);
+}
+
+/*
+ * "干净"绝对路径检查：没有 "//"、没有 "/./" 或 "/../"、没有尾随 '/'（根目录除外）。
+ * 干净时返回路径长度（>0），否则返回 0 表示需要走完整 wpath_canon。
+ *
+ * 为什么值得单独扫一遍：wpath_canon 要做两遍全路径拷贝（先压斜杠再处理 . 和 ..），
+ * 而热路径上 99% 的路径（/usr/lib/...、/etc/...、/var/lib/...）本来就是干净的，
+ * 一次顺序扫描就能确认，然后直接拼 rootfs 前缀，省掉两次拷贝和一次 strcmp。
+ */
+static size_t clean_abs_len(const char *s)
+{
+    size_t i = 1;
+
+    if (s[0] != '/') return 0;
+    if (s[1] == 0) return 1;
+    for (;;) {
+        size_t start = i;
+        while (s[i] && s[i] != '/') i++;
+        size_t len = i - start;
+        if (len == 0) return 0;                  /* "//" 或尾随 '/' */
+        if (s[start] == '.' &&
+            (len == 1 || (len == 2 && s[start + 1] == '.'))) return 0;
+        if (!s[i]) return i;
+        i++;
+        if (!s[i]) return 0;                     /* 尾随 '/' */
+    }
 }
 
 /* 词法规范化：折叠 //, /./, /../，结果总是以 / 开头的绝对路径 */
@@ -58,6 +108,10 @@ void wpath_canon(const char *in, char *out, size_t cap)
     const char *p = in;
 
     if (!in || !*in) { copy_str("/", out, cap); return; }
+    if (in[0] == '/') {
+        size_t cl = clean_abs_len(in);
+        if (cl) { copy_n(in, cl, out, cap); return; }
+    }
     if (in[0] != '/') { /* 相对路径先加根，调用方保证语义 */
         buf[n++] = '/';
     }
@@ -128,16 +182,6 @@ static int path_at(const char *s, const char *prefix, const char **rest)
     return 1;
 }
 
-/* 热路径快筛：只有这些前缀才值得做规范化，其余路径保持零额外开销 */
-static int external_candidate(const char *in)
-{
-    if (in[1] == 'm' && !strncmp(in, "/mnt/", 5)) return 1;
-    if (in[1] == 's' && (!strncmp(in, "/sdcard", 7)
-                         || !strncmp(in, "/storage/emulated/0", 19)
-                         || !strncmp(in, "/storage/self/primary", 21))) return 1;
-    return 0;
-}
-
 static int external_map(const char *in, char *out, size_t cap)
 {
     char canon[WSL1_MAXPATH];
@@ -173,154 +217,189 @@ static int external_virtual(const char *real, char *out, size_t cap)
     const char *rest = NULL;
 
     if (g_cfg.shared[0] && path_at(real, g_cfg.shared, &rest)) {
-        snprintf(out, cap, "/mnt/phone%s", rest ? rest : "");
+        join2("/mnt/phone", rest ? rest : "", out, cap);
         return 1;
     }
     if (g_cfg.extstorage[0] && path_at(real, g_cfg.extstorage, &rest)) {
-        snprintf(out, cap, "/storage/emulated/0%s", rest ? rest : "");
+        join2("/storage/emulated/0", rest ? rest : "", out, cap);
         return 1;
     }
     return 0;
 }
 
+/*
+ * 重定向分派（1.33 起按 in[1] 做 switch）。
+ *
+ * 以前是一串 if (in[1]=='x' && strncmp(...))：一条普通的 /usr/bin/foo 要把
+ * /mnt /sdcard /storage /proc /sys /system /vendor /apex /odm /product
+ * /linkerconfig /dev 全部比一遍才落到"进 rootfs"。改成 switch 之后，
+ * /usr /etc /home /var /lib /bin 这些绝大多数路径一次命中 default 直接返回 0。
+ */
 int wpath_redirect(pid_t tid, const char *in, char *out, size_t cap)
 {
     size_t i;
 
-    if (!in || in[0] != '/') return 0;
+    if (!in || in[0] != '/' || !in[1]) return 0;
 
-    /* 手机共享目录：/mnt/phone、/sdcard、/storage/emulated/0 ... 直通宿主真实目录 */
-    if (external_candidate(in) && external_map(in, out, cap)) return 1;
+    switch (in[1]) {
+    case 'm':
+        /* 手机共享目录：/mnt/phone、/mnt/sdcard 直通宿主真实目录 */
+        if (!strncmp(in, "/mnt/", 5) && external_map(in, out, cap)) return 1;
+        break;
 
-    /* 按首字母分派：绝大多数路径是 /usr /etc /home，走不到任何比较 */
-    if (in[1] == 'p' && !strncmp(in, "/proc", 5) && (in[5] == 0 || in[5] == '/')) {
-        /*
-         * 重定向表里只有 9 个精确路径，首字母分别是 v/c/m/f/s/t。
-         * /proc/self/maps、/proc/self/status 这些高频读走得很频繁，
-         * 先用首字母把它们挡在 strcmp 循环之外。
-         */
-        char k0 = in[5] ? in[6] : 0;   /* "/proc/" 之后的第一个字符 */
-        if (k0 == 'v' || k0 == 'c' || k0 == 'm' || k0 == 'f'
-            || k0 == 's' || k0 == 't') {
-            for (i = 0; g_redir[i].from; i++) {
-                if (!strcmp(in, g_redir[i].from)) {
-                    snprintf(out, cap, "%s/%s", g_cfg.fakedir, g_redir[i].suffix);
-                    return 1;
-                }
-            }
+    case 's':
+        if (!strncmp(in, "/sdcard", 7)
+            || !strncmp(in, "/storage/emulated/0", 19)
+            || !strncmp(in, "/storage/self/primary", 21)) {
+            if (external_map(in, out, cap)) return 1;
         }
-
-        /*
-         * /proc/sys：Android 上是只读的，sysctl -w 必然 EACCES。
-         * 我们在 rootfs 里生成一份同名文件树，读走它、写也落它，
-         * 于是 sysctl、/etc/sysctl.d 之类能"正常"工作（值不真生效）。
-         */
-        if (!strncmp(in + 5, "/sys", 4) && (in[9] == 0 || in[9] == '/')) {
-            char cand[PATH_MAX * 2];
-            snprintf(cand, sizeof(cand), "%s/sys%s", g_cfg.fakedir, in + 9);
-            if (access(cand, F_OK) == 0) { copy_str(cand, out, cap); return 1; }
-            /* 没有仿真文件就穿透到真机（只读也能用），绝不能落到 rootfs 里 */
+        if (!strncmp(in, "/sys", 4) && (in[4] == 0 || in[4] == '/')) {
             copy_str(in, out, cap);
             return 1;
         }
-
-        /* Android 的 /proc 是真实资源，直接穿透 */
-        copy_str(in, out, cap);
-        return 1;
-    }
-
-    if (in[1] == 's' && !strncmp(in, "/sys", 4) && (in[4] == 0 || in[4] == '/')) {
-        copy_str(in, out, cap);
-        return 1;
-    }
-
-    /*
-     * Android 自己的系统分区：只读穿透。
-     *
-     * 这一条是为了让会话能直接从「/system/bin/sh」启动（Android 自带的
-     * mksh）。它是宿主原生二进制，内核自己就能加载（linker64 在真实根），
-     * 完全绕开"guest 的 bash 能不能进交互模式"这个死结：
-     *   - 行编辑、历史、作业控制、Ctrl-C 全都有；
-     *   - fork 出来的子进程照常被我们跟踪，路径翻译照常生效；
-     *   - apt / dpkg 这些 guest 程序由它 exec，走翻译层。
-     * 只读暴露 /system 是可接受的代价（WSL1 也把宿主 C 盘挂进来）。
-     */
-    if (in[1] == 's' && !strncmp(in, "/system", 7) && (in[7] == 0 || in[7] == '/')) {
-        copy_str(in, out, cap);
-        return 1;
-    }
-    if (in[1] == 'v' && !strncmp(in, "/vendor", 7) && (in[7] == 0 || in[7] == '/')) {
-        copy_str(in, out, cap);
-        return 1;
-    }
-    if (in[1] == 'a' && !strncmp(in, "/apex", 5) && (in[5] == 0 || in[5] == '/')) {
-        copy_str(in, out, cap);
-        return 1;
-    }
-    if (in[1] == 'o' && !strncmp(in, "/odm", 4) && (in[4] == 0 || in[4] == '/')) {
-        copy_str(in, out, cap);
-        return 1;
-    }
-    if (in[1] == 'p' && !strncmp(in, "/product", 8) && (in[8] == 0 || in[8] == '/')) {
-        copy_str(in, out, cap);
-        return 1;
-    }
-
-    /*
-     * 动态链接器的配置目录（Android 12+ 由 linkerconfig 生成）。
-     *
-     * 宿主的 /system/bin/sh、/system/bin/linker64 一启动就会读
-     * /linkerconfig/ld.config.txt。不穿透的话它被翻译到 rootfs 里（那里
-     * 当然没有），linker 只好退回内置默认配置，屏幕上多两行
-     * "failed to find generated linker configuration"，然后按默认命名空间
-     * 去开库。只读穿透，代价为零，顺手把这层噪声消掉。
-     */
-    if (in[1] == 'l' && !strncmp(in, "/linkerconfig", 13)
-        && (in[13] == 0 || in[13] == '/')) {
-        copy_str(in, out, cap);
-        return 1;
-    }
-
-    if (in[1] == 'd' && !strncmp(in, "/dev", 4) && (in[4] == 0 || in[4] == '/')) {
-        /* /dev/shm、/dev/mqueue 必须是可写的真实目录 -> 放回 rootfs 里 */
-        if (!strncmp(in + 4, "/shm", 4) && (in[8] == 0 || in[8] == '/')) {
-            join2(g_cfg.rootfs, in, out, cap);
-            return 1;
-        }
-        if (!strncmp(in + 4, "/mqueue", 7) && (in[11] == 0 || in[11] == '/')) {
-            join2(g_cfg.rootfs, in, out, cap);
-            return 1;
-        }
-
         /*
-         * /dev/tty：Android 里它是 tty_device，app 打不开（EACCES），
-         * 而同一台终端的从设备 /dev/pts/N 是 devpts，app 可以读写。
-         * 直接指到本会话的 pts 上 —— less/man/top/ssh 这些"要一个终端"
-         * 的程序才正常；拿不到会话时退回 /proc/self/fd/0（通常是同一个）。
+         * Android 自己的系统分区：只读穿透。
+         *
+         * 这一条是为了让会话能直接从「/system/bin/sh」启动（Android 自带的
+         * mksh）。它是宿主原生二进制，内核自己就能加载（linker64 在真实根），
+         * 完全绕开"guest 的 bash 能不能进交互模式"这个死结：
+         *   - 行编辑、历史、作业控制、Ctrl-C 全都有；
+         *   - fork 出来的子进程照常被我们跟踪，路径翻译照常生效；
+         *   - apt / dpkg 这些 guest 程序由它 exec，走翻译层。
+         * 只读暴露 /system 是可接受的代价（WSL1 也把宿主 C 盘挂进来）。
          */
-        if (in[4] == '/' && !strcmp(in + 4, "/tty")) {
-            if (wsl1_tty_path(tid, out, cap)) return 1;
-            copy_str("/proc/self/fd/0", out, cap);
+        if (!strncmp(in, "/system", 7) && (in[7] == 0 || in[7] == '/')) {
+            copy_str(in, out, cap);
             return 1;
         }
+        break;
 
+    case 'p':
+        if (!strncmp(in, "/proc", 5) && (in[5] == 0 || in[5] == '/')) {
+            /*
+             * 重定向表里只有 9 个精确路径，首字符分别是 v/c/m/f/s/t。
+             * /proc/self/maps、/proc/self/status 这些高频读走得很频繁，
+             * 先用首字符把它们挡在 strcmp 循环之外。
+             */
+            char k0 = in[5] ? in[6] : 0;   /* "/proc/" 之后的第一个字符 */
+            if (k0 == 'v' || k0 == 'c' || k0 == 'm' || k0 == 'f'
+                || k0 == 's' || k0 == 't') {
+                for (i = 0; g_redir[i].from; i++) {
+                    if (!strcmp(in, g_redir[i].from)) {
+                        join_dir_file(g_cfg.fakedir, g_redir[i].suffix, out, cap);
+                        return 1;
+                    }
+                }
+            }
+
+            /*
+             * /proc/sys：Android 上是只读的，sysctl -w 必然 EACCES。
+             * 我们在 rootfs 里生成一份同名文件树，读走它、写也落它，
+             * 于是 sysctl、/etc/sysctl.d 之类能"正常"工作（值不真生效）。
+             */
+            if (!strncmp(in + 5, "/sys", 4) && (in[9] == 0 || in[9] == '/')) {
+                char cand[PATH_MAX * 2];
+                join3(g_cfg.fakedir, "/sys", in + 9, cand, sizeof(cand));
+                if (access(cand, F_OK) == 0) { copy_str(cand, out, cap); return 1; }
+                /* 没有仿真文件就穿透到真机（只读也能用），绝不能落到 rootfs 里 */
+                copy_str(in, out, cap);
+                return 1;
+            }
+
+            /* Android 的 /proc 是真实资源，直接穿透 */
+            copy_str(in, out, cap);
+            return 1;
+        }
+        if (!strncmp(in, "/product", 8) && (in[8] == 0 || in[8] == '/')) {
+            copy_str(in, out, cap);
+            return 1;
+        }
+        break;
+
+    case 'v':
+        if (!strncmp(in, "/vendor", 7) && (in[7] == 0 || in[7] == '/')) {
+            copy_str(in, out, cap);
+            return 1;
+        }
+        break;
+
+    case 'a':
+        if (!strncmp(in, "/apex", 5) && (in[5] == 0 || in[5] == '/')) {
+            copy_str(in, out, cap);
+            return 1;
+        }
+        break;
+
+    case 'o':
+        if (!strncmp(in, "/odm", 4) && (in[4] == 0 || in[4] == '/')) {
+            copy_str(in, out, cap);
+            return 1;
+        }
+        break;
+
+    case 'l':
         /*
-         * /dev/stdin|stdout|stderr|fd：Ubuntu 的 /dev 里它们是符号链接，
-         * 但 rootfs 的 /dev 只是个空目录（设备节点走宿主），顺着 /dev 穿透
-         * 到 Android 也不存在这些东西。它们本来就等价于 /proc/self/fd
-         * 下面的编号项，直接映射过去，脚本里的 cat /dev/stdin、
-         * diff <(...) 才成立。
+         * 动态链接器的配置目录（Android 12+ 由 linkerconfig 生成）。
+         *
+         * 宿主的 /system/bin/sh、/system/bin/linker64 一启动就会读
+         * /linkerconfig/ld.config.txt。不穿透的话它被翻译到 rootfs 里（那里
+         * 当然没有），linker 只好退回内置默认配置，屏幕上多两行
+         * "failed to find generated linker configuration"，然后按默认命名空间
+         * 去开库。只读穿透，代价为零，顺手把这层噪声消掉。
          */
-        if (!strcmp(in, "/dev/stdin"))  { copy_str("/proc/self/fd/0", out, cap); return 1; }
-        if (!strcmp(in, "/dev/stdout")) { copy_str("/proc/self/fd/1", out, cap); return 1; }
-        if (!strcmp(in, "/dev/stderr")) { copy_str("/proc/self/fd/2", out, cap); return 1; }
-        if (!strncmp(in, "/dev/fd", 7) && (in[7] == 0 || in[7] == '/')) {
-            snprintf(out, cap, "/proc/self/fd%s", in + 7);
+        if (!strncmp(in, "/linkerconfig", 13)
+            && (in[13] == 0 || in[13] == '/')) {
+            copy_str(in, out, cap);
             return 1;
         }
+        break;
 
-        copy_str(in, out, cap);
-        return 1;
+    case 'd':
+        if (!strncmp(in, "/dev", 4) && (in[4] == 0 || in[4] == '/')) {
+            /* /dev/shm、/dev/mqueue 必须是可写的真实目录 -> 放回 rootfs 里 */
+            if (!strncmp(in + 4, "/shm", 4) && (in[8] == 0 || in[8] == '/')) {
+                join2(g_cfg.rootfs, in, out, cap);
+                return 1;
+            }
+            if (!strncmp(in + 4, "/mqueue", 7) && (in[11] == 0 || in[11] == '/')) {
+                join2(g_cfg.rootfs, in, out, cap);
+                return 1;
+            }
+
+            /*
+             * /dev/tty：Android 里它是 tty_device，app 打不开（EACCES），
+             * 而同一台终端的从设备 /dev/pts/N 是 devpts，app 可以读写。
+             * 直接指到本会话的 pts 上 —— less/man/top/ssh 这些"要一个终端"
+             * 的程序才正常；拿不到会话时退回 /proc/self/fd/0（通常是同一个）。
+             */
+            if (in[4] == '/' && !strcmp(in + 4, "/tty")) {
+                if (wsl1_tty_path(tid, out, cap)) return 1;
+                copy_str("/proc/self/fd/0", out, cap);
+                return 1;
+            }
+
+            /*
+             * /dev/stdin|stdout|stderr|fd：Ubuntu 的 /dev 里它们是符号链接，
+             * 但 rootfs 的 /dev 只是个空目录（设备节点走宿主），顺着 /dev 穿透
+             * 到 Android 也不存在这些东西。它们本来就等价于 /proc/self/fd
+             * 下面的编号项，直接映射过去，脚本里的 cat /dev/stdin、
+             * diff <(...) 才成立。
+             */
+            if (!strcmp(in, "/dev/stdin"))  { copy_str("/proc/self/fd/0", out, cap); return 1; }
+            if (!strcmp(in, "/dev/stdout")) { copy_str("/proc/self/fd/1", out, cap); return 1; }
+            if (!strcmp(in, "/dev/stderr")) { copy_str("/proc/self/fd/2", out, cap); return 1; }
+            if (!strncmp(in, "/dev/fd", 7) && (in[7] == 0 || in[7] == '/')) {
+                join2("/proc/self/fd", in + 7, out, cap);
+                return 1;
+            }
+
+            copy_str(in, out, cap);
+            return 1;
+        }
+        break;
+
+    default:
+        break;
     }
     return 0;
 }
@@ -340,9 +419,8 @@ int wpath_redirect(pid_t tid, const char *in, char *out, size_t cap)
  *
  * 判据必须按**路径边界**：rootfs 是 /a/b/rootfs 时，/a/b/rootfs2 不算。
  */
-static int already_in_rootfs(const char *in)
+static int already_in_rootfs(const char *in, size_t rl)
 {
-    size_t rl = strlen(g_cfg.rootfs);
     if (rl == 0 || !in) return 0;
     if (strncmp(in, g_cfg.rootfs, rl) != 0) return 0;
     return in[rl] == 0 || in[rl] == '/';
@@ -397,6 +475,7 @@ static int tracee_dir(pid_t tid, int dirfd, char *buf, size_t cap)
 void wpath_translate_at(pid_t tid, int dirfd, const char *in, char *out, size_t cap)
 {
     char canon[WSL1_MAXPATH];
+    size_t rl = strlen(g_cfg.rootfs);
 
     if (!in || !*in) { copy_str(in ? in : "", out, cap); return; }
 
@@ -406,11 +485,27 @@ void wpath_translate_at(pid_t tid, int dirfd, const char *in, char *out, size_t 
      * 这些虚拟前缀，但把它放在最前面能让这条规则先于其它一切生效，
      * 也避免热路径上做两次无用的比较。
      */
-    if (in[0] == '/' && already_in_rootfs(in)) { copy_str(in, out, cap); return; }
+    if (in[0] == '/' && already_in_rootfs(in, rl)) { copy_str(in, out, cap); return; }
 
     if (wpath_redirect(tid, in, out, cap)) return;
 
     if (in[0] == '/') {
+        /*
+         * 热路径：干净的绝对路径（绝大多数字符串）直接 "rootfs + in"。
+         * 以前不管干不干净都先跑一遍 wpath_canon（两遍全路径拷贝），
+         * 再 strcmp 确认没变，最后 join 再拷一遍 —— 一条 /usr/lib/... 要
+         * 在监管线程里被复制 4 次。干净检查只需顺序扫一遍。
+         */
+        size_t cl = clean_abs_len(in);
+        if (cl) {
+            if (rl + cl + 1 <= cap) {
+                memcpy(out, g_cfg.rootfs, rl);
+                memcpy(out + rl, in, cl + 1);
+            } else if (cap) {
+                out[0] = 0;
+            }
+            return;
+        }
         wpath_canon(in, canon, sizeof(canon));
         /* 规范化之后可能才暴露成 /proc/... 之类的重定向目标 */
         if (strcmp(canon, in) && wpath_redirect(tid, canon, out, cap)) return;
@@ -481,9 +576,11 @@ void wpath_detranslate(char *buf)
     sl = strlen(g_cfg.shared);
     if (sl && strncmp(buf, g_cfg.shared, sl) == 0
         && (buf[sl] == 0 || buf[sl] == '/')) {
-        char tmp[WSL1_MAXPATH];
-        snprintf(tmp, sizeof(tmp), "/mnt/phone%s", buf + sl);
-        strcpy(buf, tmp);
+        size_t rest = strlen(buf + sl);
+        if (10 + rest + 1 <= WSL1_MAXPATH) {
+            memmove(buf + 10, buf + sl, rest + 1);
+            memcpy(buf, "/mnt/phone", 10);
+        }
         return;
     }
 

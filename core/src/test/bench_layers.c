@@ -160,6 +160,93 @@ int main(void)
     ptrace(PTRACE_KILL, child, 0, 0);
     waitpid(child, NULL, 0);
 
+    /* ---- 第 4 层：exec argv 批量读写（1.33）---- */
+    {
+        enum { NB = 12, OFF = 64, REGION = 0x4000 };
+        uintptr_t region = 0x60000000UL;
+        const int niter = 5000;
+        char raw[NB * OFF];
+        char slots[NB * 512];
+        char blob[NB * OFF];
+        size_t offs[NB];
+        uintptr_t outa[NB];
+        size_t blen = 0;
+
+        for (int i = 0; i < NB; i++) {
+            snprintf(raw + i * OFF, OFF, "/usr/lib/aarch64-linux-gnu/libx%d.so", i);
+            offs[i] = blen;
+            memcpy(blob + blen, raw + i * OFF, strlen(raw + i * OFF) + 1);
+            blen += strlen(raw + i * OFF) + 1;
+        }
+
+        pid_t c2 = fork();
+        if (c2 == 0) {
+            void *m = mmap((void *)0x60000000UL, REGION, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+            if (m == MAP_FAILED) _exit(1);
+            if (ptrace(PTRACE_TRACEME, 0, 0, 0)) _exit(2);
+            raise(SIGSTOP);
+            for (;;) {
+                /* 父进程通过 /proc/pid/mem 模式？不：直接在这里用 pause 循环即可，
+                   区域内容由父进程在停点里用 process_vm_writev 填 */
+                pause();
+            }
+        }
+        (void)region;
+        int st2 = 0;
+        if (waitpid(c2, &st2, 0) < 0 || !WIFSTOPPED(st2)) {
+            printf("第 4 层基准：子进程没有停下\n");
+            ptrace(PTRACE_KILL, c2, 0, 0);
+            waitpid(c2, NULL, 0);
+            return 1;
+        }
+        /* 先把字符串写进子进程区域 */
+        for (int i = 0; i < NB; i++)
+            wmem_write(c2, region + (uintptr_t)i * OFF, raw + i * OFF,
+                       strlen(raw + i * OFF) + 1);
+        {
+            uintptr_t base = region;
+            uintptr_t ptrs[NB];
+            for (int i = 0; i < NB; i++) ptrs[i] = base + (uintptr_t)i * OFF;
+            uintptr_t sp = region + REGION;
+
+            double t0b = now_us();
+            for (int k = 0; k < niter; k++)
+                for (int i = 0; i < NB; i++)
+                    wmem_readstr(c2, ptrs[i], slots + i * 512, 512);
+            double t_oldb = now_us() - t0b;
+
+            t0b = now_us();
+            for (int k = 0; k < niter; k++) {
+                if (!wmem_readstrs(c2, ptrs, NB, slots, 512)) break;
+            }
+            double t_newb = now_us() - t0b;
+
+            t0b = now_us();
+            for (int k = 0; k < niter; k++) {
+                wmem_scratch_reset_at(c2, sp);
+                for (int i = 0; i < NB; i++)
+                    if (!wmem_str(c2, raw + i * OFF)) break;
+            }
+            double t_oldw = now_us() - t0b;
+
+            t0b = now_us();
+            for (int k = 0; k < niter; k++) {
+                wmem_scratch_reset_at(c2, sp);
+                if (wmem_place_blob(c2, blob, blen, offs, NB, outa)) break;
+            }
+            double t_neww = now_us() - t0b;
+
+            printf("== 第 4 层：exec %d 个 argv 字符串（1.33 批量调用）==\n", NB);
+            printf("  读：逐串 %7.2f us/批 -> wmem_readstrs  %7.2f us/批（1 次 readv）\n",
+                   t_oldb / niter, t_newb / niter);
+            printf("  写：逐串 %7.2f us/批 -> wmem_place_blob %7.2f us/批（1 次 writev）\n\n",
+                   t_oldw / niter, t_neww / niter);
+        }
+        ptrace(PTRACE_KILL, c2, 0, 0);
+        waitpid(c2, NULL, 0);
+    }
+
     /* ---- 第 3 层 ---- */
     const int live = 64;
     for (int i = 0; i < live; i++) { tab[i].tid = 1000 + i; tab[i].sess = 1; }

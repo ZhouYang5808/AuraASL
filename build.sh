@@ -85,6 +85,27 @@ if command -v gcc >/dev/null 2>&1; then
       -o /tmp/auraasl_test_secf
   timeout 30 /tmp/auraasl_test_secf
 
+  # tracee 内存批量读写（1.33）：argv 指针数组 / 多串一次 readv、字符串池一次 writev
+  gcc -O1 -Wall -Wextra -DWSL1_HOSTTEST -I core/src/main/cpp \
+      core/src/main/cpp/mem.c core/src/test/test_mem.c -o /tmp/auraasl_test_mem
+  set +e
+  timeout 30 /tmp/auraasl_test_mem
+  MEM_RC=$?
+  set -e
+  if [ "$MEM_RC" -eq 77 ]; then
+    echo "（跳过：当前环境不允许 ptrace）"
+  elif [ "$MEM_RC" -ne 0 ]; then
+    echo "内存批量读写测试失败（rc=$MEM_RC）"
+    exit "$MEM_RC"
+  fi
+
+  # exec 计划（1.33）：一次 open 探测、字符串池一次写入、脚本嵌套 ld.so、
+  # 超长 argv 回退；用宿主自己的动态 ELF 构造假 rootfs，不依赖交叉编译器
+  gcc -O1 -Wall -Wextra -DWSL1_HOSTTEST -I core/src/main/cpp \
+      core/src/main/cpp/elf.c core/src/main/cpp/path.c core/src/main/cpp/mem.c \
+      core/src/test/test_elf.c -o /tmp/auraasl_test_elf
+  timeout 30 /tmp/auraasl_test_elf
+
   # 分层基准（只打印，不作为构建门禁）：读串与状态查找两层的单次成本
   gcc -O2 -DWSL1_HOSTTEST -I core/src/main/cpp \
       core/src/main/cpp/mem.c core/src/test/bench_layers.c -o /tmp/auraasl_bench

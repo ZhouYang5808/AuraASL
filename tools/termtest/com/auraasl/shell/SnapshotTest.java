@@ -87,6 +87,60 @@ public class SnapshotTest {
             }
         }
 
+        // 1.33 快速路径：整块喂入与逐字节喂入必须完全等价（折行、滚屏、UTF-8、转义）
+        {
+            int cols = 17, rows = 5;
+            TerminalEmulator ea = new TerminalEmulator(cols, rows);
+            TerminalEmulator eb = new TerminalEmulator(cols, rows);
+            StringBuilder ss = new StringBuilder();
+            String[] parts = {
+                    "The quick brown fox jumps over the lazy dog 0123456789",
+                    "\r\n", "\u001b[31mred text\u001b[0m ",
+                    "\u001b[1;4mbold under\u001b[0m", "\r\n",
+                    "中文宽字符测试 mixed ASCII 1234567890\r\n",
+                    "\t", "tabbed", "\b", "!", "\u001b[2J\u001b[1;1H",
+            };
+            for (int k = 0; k < 30; k++)
+                ss.append(parts[k % parts.length]).append(" line").append(k).append("\r\n");
+            byte[] all = ss.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            ea.feed(all, all.length);
+            for (int i = 0; i < all.length; i++) eb.feed(new byte[]{all[i]}, 1);
+            int ncell = cols * rows;
+            char[] qa = new char[ncell], qb = new char[ncell];
+            short[] qfa = new short[ncell], qfb = new short[ncell];
+            short[] qba = new short[ncell], qbb = new short[ncell];
+            short[] qaa = new short[ncell], qab = new short[ncell];
+            int[] qma = new int[8], qmb = new int[8];
+            ea.snapshot(0, qa, qfa, qba, qaa, qma);
+            eb.snapshot(0, qb, qfb, qbb, qab, qmb);
+            check(java.util.Arrays.equals(qa, qb) && java.util.Arrays.equals(qfa, qfb)
+                    && java.util.Arrays.equals(qba, qbb) && java.util.Arrays.equals(qaa, qab),
+                    "快速路径与逐字节喂入屏幕一致");
+            check(java.util.Arrays.equals(qma, qmb), "快速路径与逐字节光标/尺寸一致");
+            check(ea.historySize() == eb.historySize(), "快速路径与逐字节回滚行数一致: "
+                    + ea.historySize() + " vs " + eb.historySize());
+            for (int i = 0; i < Math.min(8, Math.min(ea.historySize(), eb.historySize())); i++) {
+                TerminalEmulator.Line la = ea.historyLine(i), lb = eb.historyLine(i);
+                check(java.util.Arrays.equals(la.text, lb.text)
+                        && java.util.Arrays.equals(la.fg, lb.fg)
+                        && java.util.Arrays.equals(la.bg, lb.bg), "历史行 " + i + " 一致");
+            }
+        }
+
+        // 待折行位置（cx==cols）：第 6 个字符必须落到下一行，而不是覆盖行尾
+        {
+            TerminalEmulator w = new TerminalEmulator(5, 3);
+            byte[] z = "123456789".getBytes();
+            w.feed(z, z.length);
+            char[] wt = new char[15];
+            short[] wf = new short[15], wb = new short[15], wa = new short[15];
+            int[] wm = new int[8];
+            w.snapshot(0, wt, wf, wb, wa, wm);
+            check(rowText(wt, 5, 0).equals("12345"), "5 列折行 row0 = [" + rowText(wt, 5, 0) + "]");
+            check(rowText(wt, 5, 1).equals("6789"), "5 列折行 row1 = [" + rowText(wt, 5, 1) + "]");
+            check(wm[0] == 4 && wm[1] == 1, "5 列折行后光标 = " + wm[0] + "," + wm[1]);
+        }
+
         System.out.println(fails == 0 ? "SNAPSHOT PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

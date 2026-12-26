@@ -222,6 +222,74 @@ int wmem_read_ptrs(pid_t tid, uintptr_t addr, uintptr_t *out, int max)
     return got;
 }
 
+/*
+ * 批量读 n 个字符串（exec 的 argv）。
+ *
+ * 每个指针一个 process_vm_readv 在一条 20 个参数的命令上就是 20 次系统调用。
+ * process_vm_readv 本身就支持多组远程 iovec：这里给每个字符串准备一个固定
+ * 槽（slot 字节，不跨页），一次调用全部读回来。任一槽读失败或字符串长到
+ * 槽里放不下就整批返回 0，调用方回退到逐个 wmem_readstr（慢但一定正确）。
+ */
+static uintptr_t stack_alloc(pid_t tid, size_t len);
+
+int wmem_readstrs(pid_t tid, const uintptr_t *ptrs, int n, char *slots, size_t slot)
+{
+    struct iovec li[256], ri[256];
+    size_t lens[256];
+    size_t total = 0;
+    long got;
+
+    if (!ptrs || !slots || n <= 0 || n > 256) return 0;
+    if (slot < 2 || slot > 4096) return 0;
+
+    for (int i = 0; i < n; i++) {
+        uintptr_t a = ptrs[i];
+        size_t to_page, len;
+
+        if (!a) return 0;
+        to_page = 4096 - (size_t)(a & 4095);
+        len = slot - 1;
+        if (to_page < len) len = to_page;
+        if (len == 0) return 0;
+
+        li[i].iov_base = slots + (size_t)i * slot;
+        li[i].iov_len = len;
+        ri[i].iov_base = (void *)a;
+        ri[i].iov_len = len;
+        lens[i] = len;
+        total += len;
+    }
+
+    got = syscall(__NR_process_vm_readv, tid, li, (unsigned long)n,
+                  ri, (unsigned long)n, 0);
+    if (got < 0 || (size_t)got != total) return 0;
+
+    for (int i = 0; i < n; i++) {
+        char *b = slots + (size_t)i * slot;
+        if (memchr(b, 0, lens[i]) == NULL) return 0;
+        b[slot - 1] = 0;               /* 兜底终止（正常 NUL 已在读到的范围内） */
+    }
+    return 1;
+}
+
+/*
+ * 把字符串池一次性写进 tracee 的栈（一次 process_vm_writev）。
+ * exec 计划里的 ld.so 路径、--library-path、argv[0]、所有参数以前是每个串
+ * 一次 wmem_str（一次系统调用），现在拼进一块连续内存一次写完。
+ */
+int wmem_place_blob(pid_t tid, const char *blob, size_t len,
+                    const size_t *offs, int n, uintptr_t *out)
+{
+    uintptr_t base;
+
+    if (!blob || len == 0) return -1;
+    base = stack_alloc(tid, len);
+    if (!base) return -1;
+    if (wmem_write(tid, base, blob, len)) return -1;
+    for (int i = 0; i < n; i++) out[i] = base + offs[i];
+    return 0;
+}
+
 pid_t wsl1_tgid(pid_t tid)
 {
     static struct { pid_t tid, tgid; } cache[256];
@@ -314,7 +382,15 @@ uintptr_t wmem_ptrs(pid_t tid, const uintptr_t *p, size_t n)
 {
     uintptr_t a = stack_alloc(tid, (n + 1) * sizeof(uintptr_t));
     if (!a) return 0;
-    if (wmem_write(tid, a, p, n * sizeof(uintptr_t))) return 0;
+    /* 常见规模（<= 258 项）拼成一块一次写：以前写数组和写结尾 0 是两次系统调用 */
+    if (n + 1 <= 260) {
+        uintptr_t tmp[260];
+        if (n) memcpy(tmp, p, n * sizeof(uintptr_t));
+        tmp[n] = 0;
+        if (wmem_write(tid, a, tmp, (n + 1) * sizeof(uintptr_t))) return 0;
+        return a;
+    }
+    if (n && wmem_write(tid, a, p, n * sizeof(uintptr_t))) return 0;
     uintptr_t zero = 0;
     if (wmem_write(tid, a + n * sizeof(uintptr_t), &zero, sizeof(zero))) return 0;
     return a;

@@ -79,6 +79,20 @@ int  wmem_write(pid_t tid, uintptr_t addr, const void *buf, size_t len);
 int  wmem_readstr(pid_t tid, uintptr_t addr, char *out, size_t cap);
 /* 批量读指针数组（exec 的 argv）：一条 readv 读一段，返回个数（遇 NULL 停） */
 int  wmem_read_ptrs(pid_t tid, uintptr_t addr, uintptr_t *out, int max);
+/*
+ * 批量读 n 个字符串到固定槽（slots + i*slot，每槽最多 slot-1 字节 + NUL）。
+ * 一条 process_vm_readv 用多组远程 iovec 一次读完；任何一槽失败/放不下
+ * （返回 0）调用方退回逐个 wmem_readstr。成功返回 1，槽 i 的起点就是
+ * 第 i 个字符串。
+ */
+int  wmem_readstrs(pid_t tid, const uintptr_t *ptrs, int n, char *slots, size_t slot);
+/*
+ * 把一整块字符串池一次写进 tracee 栈（一次 process_vm_writev）。
+ * blob 里是连续拼接的 n 个字符串，offs[i] 是第 i 个串在 blob 里的偏移；
+ * out[i] 返回它在 tracee 里的绝对地址。0 成功，-1 失败（栈空间不足）。
+ */
+int  wmem_place_blob(pid_t tid, const char *blob, size_t len,
+                     const size_t *offs, int n, uintptr_t *out);
 
 /*
  * 把字符串/指针数组临时放到 tracee 的栈上（sp 下方未使用的区域）。
@@ -122,6 +136,7 @@ void wpath_sysctl_path(const char *in, char *out, size_t cap);
 struct exec_plan {
     char      path[WSL1_MAXPATH];  /* 要交给内核的（翻译后）路径 */
     uintptr_t argv_addr;           /* tracee 里的 argv 数组 */
+    uintptr_t path_addr;           /* 非 0 = path 已随字符串池写在 tracee 栈里 */
     int       argc;
     int       valid;               /* 1 = 需要替换 argv */
 };

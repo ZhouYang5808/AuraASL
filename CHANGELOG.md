@@ -2,12 +2,46 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：**1.32**（versionCode 32，构建串 `AuraASL/1.32 (built Dec 24 2026 21:06:56)`）
+- 最新版本：**1.33**（versionCode 33，构建串 `AuraASL/1.33 (built Dec 26 2026 21:49:14)`）
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.33 — 2026-12-26
+
+**性能优化（第二轮）：seccomp 参数门控减少停点、exec 计划整块写入、干净路径快通道、终端输出与绘制快速路径。**
+
+- seccomp-bpf 参数门控（`seccomp_filter.h/.c` 扩展）：
+  - 规则支持 1～2 个参数条件（`(args[i] & mask) == val`）：命中给动作，未命中走 `else`（`ALLOW` 或 `TRACE`），仍保持按 syscall 号二分。
+  - `socket(AF_NETLINK, *, NETLINK_AUDIT)` 由内核直接返回 `EAFNOSUPPORT`；其余 socket（普通 IPv4/IPv6/Unix 等）直接 `ALLOW`，**完全不再产生 ptrace 停点**。
+  - `mknodat` 字符/块设备节点由内核直接返回 0；普通文件/FIFO/socket 才 `TRACE` 走原逻辑。
+  - 判定树生成改用子树大小排序（较小的子树放近侧，避免 8 位跳转偏移溢出失败）；启动时逐条用解释器自检（命中、门控零参数侧、未登记 syscall 必须 ALLOW、错架构 KILL），自检失败自动退回全量 ptrace，成功打印规则数与 BPF 指令数。
+- 监管线程热路径：
+  - 忙等自旋窗口 1ms → 250µs，空转时每 8 圈才取一次时钟；没有子进程（`ECHILD`）立即退出自旋；日志增加自旋计数，并把 `模式=` 放回第 4 字段（终端诊断摘要不再丢模式）。
+  - 入口停点只在 x0..x8 有变化时才 `SETREGSET`（原来比较全部 31 个通用寄存器）；`path_arg_dfd` 去掉 19 项 switch。
+- 路径翻译热路径（`path.c`）：
+  - 新增 `clean_abs_len()` 快通道：没有 `//`、`/./`、`/../`、尾随 `/` 的绝对路径直接拼 `rootfs + 原路径`，跳过 `wpath_canon` 的两遍全路径拷贝与 `strcmp`；`wpath_translate_at` 合并重复的 `strlen(rootfs)`。
+  - `wpath_redirect()` 按路径第二个字符 `switch` 分派，`/usr`、`/etc`、`/home`、`/var`、`/lib`、`/bin` 等一次 default 返回；`/proc`、`/dev` 拼接改用 `join_dir_file` / `join3`。
+  - `wpath_detranslate()` 共享目录还原改原地 `memmove`。
+- tracee 内存批量读写（`mem.c`）：
+  - 新增 `wmem_readstrs()`：一次 `process_vm_readv` 多组 iovec 读最多 256 个字符串（按页截断，槽内必须有 NUL，否则整批返回 0 由调用方回退逐个读）。
+  - 新增 `wmem_place_blob()`：把字符串池一次 `process_vm_writev` 写进 tracee 栈；`wmem_ptrs()` 把指针数组和结尾 NULL 合并为一次写入。
+  - `handle_exec` 的 argv：指针数组一次读出后，字符串按 16 串/批（每槽 2KB）批量读，超长/跨页时退回逐个读；最多 255 个参数。
+  - `handle_two_paths`（`renameat`/`renameat2`/`linkat`）：两个路径合并成一次批量读、一次批量写。
+- exec 计划（`elf.c`）：
+  - 新增 `probe_exec()`：一次 `open+fstat+read` 同时判定 shebang、ELF 头、程序头表和 `PT_INTERP`（原来一条 exec 探测最多 5 次 open）；宿主路径（`/system` 等）仍只 `stat` 一次、不读文件。
+  - `--library-path` 的翻译结果按 `g_cfg.rootfs` 缓存，同一 rootfs 下每条 exec 省掉 7 次路径翻译。
+  - 动态/脚本计划里的所有 argv 字符串连同要执行的真实路径拼成一块字符串池一次写入，超 48KB 自动回退逐串写入；`exec_plan` 新增 `path_addr` 避免再写一次路径。
+- 终端（Java）：
+  - `TerminalEmulator.feed()` 快速路径：GROUND 状态下整段吞掉可打印 ASCII，按行成批写 cell，语义与逐字节 `putChar` 完全一致（含 `cx==cols` 待折行与自动滚屏）。
+  - `TerminalView.drawRow()`：文本绘制改用复用 `char[]` 缓冲的 `drawText(char[],…)`，不再每段 `StringBuilder` + `String`；跳过纯空白段并裁掉行尾空格（有下划线/删除线时保留）；Paint 状态缓存，属性没变不再跨 JNI 调 setter；光标字符复用单字符缓冲。
+- 测试与基准：
+  - 新增 `core/src/test/test_mem.c`（批量读指针/字符串、跨页与超长回退、字符串池写回、指针数组一次写）。
+  - 新增 `core/src/test/test_elf.c`（用宿主自身动态 ELF 构造假 rootfs：动态 ELF、脚本嵌套 ld.so、缺失解释器静态分支、超长 argv 回退、libpath 缓存）。
+  - `test_seccomp_filter.c` 新增门控用例与真内核验证；`test_path.c` 新增干净路径 17 个特例、5000 条随机路径校验与 detranslate 原地改写；`SnapshotTest` 新增整块与逐字节喂入一致性、5 列待折行测试；`bench_layers.c` 新增第 4 层 exec argv 批量读写基准（12 个字符串：读 3.20→1.47 µs/批，写 3.07→0.28 µs/批）。
+  - 两个 APK 签名不变，可直接覆盖安装。
 
 ## 1.32 — 2026-12-24
 

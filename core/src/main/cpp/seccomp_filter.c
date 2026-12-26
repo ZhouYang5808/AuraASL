@@ -1,13 +1,17 @@
 /*
  * seccomp_filter.c - 见头文件注释。
+ *
+ * 生成的指令形态（A = seccomp_data.nr）：
+ *   头部：LD arch; JEQ arch; RET KILL_PROCESS; LD nr
+ *   内部节点：JGT pivot, near, far —— 先展开较小子树，远的一侧偏移 = 较小子树长度
+ *   叶子（无门控）：JEQ nr; RET action; RET ALLOW
+ *   叶子（1 个参数门控）：
+ *       JEQ nr → 检查 args[g] & mask == val → RET action，否则 RET else
+ *   叶子（2 个参数门控）：同上，多一组 LD/AND/JEQ
+ * 所有分支最终都是 RET，不存在落空。
  */
 #include "seccomp_filter.h"
 #include <stddef.h>
-
-struct wsf_sorted {
-    long nr;
-    int  action;
-};
 
 struct wsf_builder {
     struct sock_filter *f;
@@ -15,59 +19,122 @@ struct wsf_builder {
     int max;
 };
 
-/*
- * 在 [lo, hi] 上生成判定树，返回这段代码的起始下标。
- *
- * 每个内部节点用一条 JGT（跳转偏移是 8 位的，所以生成后要回填）：
- *   JGT pivot -> 右子树（> pivot）
- *   否则落到左子树（<= pivot）
- * 叶子：
- *   JEQ nr -> 下一条 RET <action>
- *   否则跳过 1 条 -> RET ALLOW
- *
- * 指令数：叶子 3 条、内部节点 1 条，n 条最多 4n-1；再加上头部 4 条。
- * 每一层的右子树偏移 = 左子树长度 + 1，n <= 64 时不超过 130，远在 255
- * 之内；超了就报错让调用方退回线性过滤器（不会生成半个错误过滤器）。
- */
-static int emit_tree(struct wsf_builder *b, const struct wsf_sorted *e,
-                     int lo, int hi)
+static uint32_t action_ret(int action, int data)
 {
-    if (lo == hi) {
-        if (b->n + 3 > b->max) return -1;
-        int i = b->n;
-        uint32_t ret = (e[lo].action == WSF_ERRNO0)
-                     ? (SECCOMP_RET_ERRNO | 0u)
-                     : SECCOMP_RET_TRACE;
+    switch (action) {
+    case WSF_TRACE:  return SECCOMP_RET_TRACE;
+    case WSF_ALLOW:  return SECCOMP_RET_ALLOW;
+    case WSF_ERRNO0: return SECCOMP_RET_ERRNO | 0u;
+    case WSF_ERRNO:  return SECCOMP_RET_ERRNO | ((uint32_t)data & 0x0000ffffu);
+    default:         return SECCOMP_RET_KILL_PROCESS;
+    }
+}
 
-        b->f[i]     = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
-                                                   (uint32_t)e[lo].nr, 0, 1);
-        b->f[i + 1] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, ret);
-        b->f[i + 2] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
-        b->n += 3;
+static int leaf_size(const struct wsf_entry *e)
+{
+    if (e->gate == WSF_GATE_ARG2) return 9;
+    if (e->gate == WSF_GATE_ARG) return 6;
+    return 3;
+}
+
+static int emit_leaf(struct wsf_builder *b, const struct wsf_entry *e)
+{
+    uint32_t ret = action_ret(e->action, e->data);
+    int need = leaf_size(e);
+    int i = b->n;
+
+    if (b->n + need > b->max) return -1;
+
+    if (e->gate == WSF_GATE_ARG || e->gate == WSF_GATE_ARG2) {
+        int two = (e->gate == WSF_GATE_ARG2);
+        uint32_t else_ret = (e->else_action == WSF_ELSE_TRACE)
+                          ? (uint32_t)SECCOMP_RET_TRACE : (uint32_t)SECCOMP_RET_ALLOW;
+        const uint32_t args_off = (uint32_t)offsetof(struct seccomp_data, args);
+
+        /* JEQ nr：不匹配直接落到最后一条 RET else */
+        b->f[i] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                               (uint32_t)e->nr, 0,
+                                               (uint8_t)(need - 2));
+        b->f[i + 1] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                                                   args_off + (uint32_t)e->gate_arg * 8u);
+        b->f[i + 2] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
+                                                   e->gate_mask);
+        b->f[i + 3] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                                   e->gate_val, 0, two ? 4 : 1);
+        if (two) {
+            b->f[i + 4] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                                                       args_off + (uint32_t)e->gate2_arg * 8u);
+            b->f[i + 5] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
+                                                       e->gate2_mask);
+            b->f[i + 6] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                                       e->gate2_val, 0, 1);
+            b->f[i + 7] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, ret);
+            b->f[i + 8] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, else_ret);
+        } else {
+            b->f[i + 4] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, ret);
+            b->f[i + 5] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, else_ret);
+        }
+        b->n += need;
         return i;
     }
 
+    /* 无门控：JEQ nr → RET action；否则 RET ALLOW */
+    b->f[i]     = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+                                               (uint32_t)e->nr, 0, 1);
+    b->f[i + 1] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, ret);
+    b->f[i + 2] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+    b->n += 3;
+    return i;
+}
+
+static int tree_size(const struct wsf_entry *e, int lo, int hi)
+{
+    if (lo == hi) return leaf_size(&e[lo]);
     int m = lo + (hi - lo) / 2;
+    return 1 + tree_size(e, lo, m) + tree_size(e, m + 1, hi);
+}
+
+/*
+ * 在 [lo, hi] 上生成判定树，返回这段代码的起始下标。
+ *
+ * 跳转偏移只有 8 位，所以把**较小**的子树紧接着节点放（偏移 0），
+ * 较大的子树放在后面（偏移 = 较小子树长度）。这样任意一跳的最远距离
+ * 都不超过所在子树的一半。
+ */
+static int emit_tree(struct wsf_builder *b, const struct wsf_entry *e,
+                     int lo, int hi)
+{
+    if (lo == hi) return emit_leaf(b, &e[lo]);
+
+    int m = lo + (hi - lo) / 2;
+    int ls = tree_size(e, lo, m);
+    int rs = tree_size(e, m + 1, hi);
     if (b->n + 1 > b->max) return -1;
     int idx = b->n++;
 
-    int left = emit_tree(b, e, lo, m);
-    if (left < 0) return -1;
-    int right = emit_tree(b, e, m + 1, hi);
-    if (right < 0) return -1;
+    int near_left = (ls <= rs);
+    int near_size = near_left ? ls : rs;
+    if (near_size > 255) return -1;
 
-    long off = (long)right - (long)(idx + 1);
-    if (off < 0 || off > 255) return -1;
+    int first = near_left ? emit_tree(b, e, lo, m)
+                          : emit_tree(b, e, m + 1, hi);
+    if (first != idx + 1) return -1;
+    int second = near_left ? emit_tree(b, e, m + 1, hi)
+                           : emit_tree(b, e, lo, m);
+    if (second != idx + 1 + near_size) return -1;
+
+    /* JGT pivot -> 右子树（严格大于），否则左子树 */
+    uint8_t jt = near_left ? (uint8_t)near_size : 0;
+    uint8_t jf = near_left ? 0 : (uint8_t)near_size;
     b->f[idx] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K,
-                                             (uint32_t)e[m].nr,
-                                             (uint8_t)off, 0);
+                                             (uint32_t)e[m].nr, jt, jf);
     return idx;
 }
 
 int wsl1_seccomp_build(const struct wsf_entry *in, int n, uint32_t arch,
                        struct sock_filter *out, int max)
 {
-    struct wsf_sorted e[WSL1_SECCOMP_MAX_ENTRIES];
+    struct wsf_entry e[WSL1_SECCOMP_MAX_ENTRIES];
     int m = 0, k = 0;
 
     if (!out || max < 4) return -1;
@@ -76,14 +143,21 @@ int wsl1_seccomp_build(const struct wsf_entry *in, int n, uint32_t arch,
 
     /* 插入排序 + 去重（同一个号保留先出现的那条，与 g_by_nr 的规则一致） */
     for (int i = 0; i < n; i++) {
-        long nr = in[i].nr;
+        struct wsf_entry v = in[i];
+        long nr = v.nr;
         int j = m;
 
         if (nr <= 0) continue;
+        if (v.gate != WSF_GATE_ARG && v.gate != WSF_GATE_ARG2) {
+            v.gate = WSF_GATE_NONE;
+        } else if (v.gate_arg < 0 || v.gate_arg > 5 ||
+                   (v.gate == WSF_GATE_ARG2 &&
+                    (v.gate2_arg < 0 || v.gate2_arg > 5))) {
+            v.gate = WSF_GATE_NONE;
+        }
         while (j > 0 && e[j - 1].nr > nr) { e[j] = e[j - 1]; j--; }
         if (j > 0 && e[j - 1].nr == nr) continue;
-        e[j].nr = nr;
-        e[j].action = in[i].action;
+        e[j] = v;
         m++;
     }
 
@@ -96,6 +170,7 @@ int wsl1_seccomp_build(const struct wsf_entry *in, int n, uint32_t arch,
                                             (uint32_t)offsetof(struct seccomp_data, nr));
 
     if (m == 0) {
+        if (k + 1 > max) return -1;
         out[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
         return k;
     }
@@ -107,7 +182,8 @@ int wsl1_seccomp_build(const struct wsf_entry *in, int n, uint32_t arch,
 
 /* ---------------- 测试用解释器 ---------------- */
 
-uint32_t wsl1_seccomp_eval(const struct sock_filter *f, int n, uint32_t arch, int nr)
+uint32_t wsl1_seccomp_eval(const struct sock_filter *f, int n, uint32_t arch,
+                           int nr, const uint32_t args[6])
 {
     uint32_t A = 0;
 
@@ -116,10 +192,31 @@ uint32_t wsl1_seccomp_eval(const struct sock_filter *f, int n, uint32_t arch, in
         uint16_t code = ins->code;
 
         switch (code) {
-        case BPF_LD | BPF_W | BPF_ABS:
-            if (ins->k == (uint32_t)offsetof(struct seccomp_data, arch)) A = arch;
-            else if (ins->k == (uint32_t)offsetof(struct seccomp_data, nr)) A = (uint32_t)nr;
-            else return SECCOMP_RET_KILL_PROCESS;
+        case BPF_LD | BPF_W | BPF_ABS: {
+            if (ins->k == (uint32_t)offsetof(struct seccomp_data, arch)) {
+                A = arch;
+            } else if (ins->k == (uint32_t)offsetof(struct seccomp_data, nr)) {
+                A = (uint32_t)nr;
+            } else if (ins->k >= (uint32_t)offsetof(struct seccomp_data, args) &&
+                       ins->k < (uint32_t)sizeof(struct seccomp_data)) {
+                uint32_t off = ins->k - (uint32_t)offsetof(struct seccomp_data, args);
+                uint32_t idx = off / 8u;
+                if (idx >= 6u) return SECCOMP_RET_KILL_PROCESS;
+                /* 只模拟 32 位参数（测试里 args 只有低 32 位有意义） */
+                A = (off & 4u) ? 0u : (args ? args[idx] : 0u);
+            } else {
+                return SECCOMP_RET_KILL_PROCESS;
+            }
+            continue;
+        }
+        case BPF_ALU | BPF_AND | BPF_K:
+            A &= ins->k;
+            continue;
+        case BPF_ALU | BPF_OR | BPF_K:
+            A |= ins->k;
+            continue;
+        case BPF_ALU | BPF_XOR | BPF_K:
+            A ^= ins->k;
             continue;
         case BPF_JMP | BPF_JEQ | BPF_K:
             pc += (A == ins->k) ? ins->jt : ins->jf;
@@ -132,6 +229,9 @@ uint32_t wsl1_seccomp_eval(const struct sock_filter *f, int n, uint32_t arch, in
             continue;
         case BPF_JMP | BPF_JSET | BPF_K:
             pc += (A & ins->k) ? ins->jt : ins->jf;
+            continue;
+        case BPF_JMP | BPF_JA:
+            pc += (int)ins->k;
             continue;
         case BPF_RET | BPF_K:
             return ins->k;

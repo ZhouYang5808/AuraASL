@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **1.32**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **1.33**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -24,14 +24,14 @@
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
-| `auraasl-core-1.32.apk` | AuraASL 核心 | `com.auraasl.core` |
-| `auraasl-shell-1.32.apk` | AuraASL 终端 | `com.auraasl.shell` |
+| `auraasl-core-1.33.apk` | AuraASL 核心 | `com.auraasl.core` |
+| `auraasl-shell-1.33.apk` | AuraASL 终端 | `com.auraasl.shell` |
 
 两个 APK 使用同一签名，必须同时安装；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
-adb install -r auraasl-core-1.32.apk
-adb install -r auraasl-shell-1.32.apk
+adb install -r auraasl-core-1.33.apk
+adb install -r auraasl-shell-1.33.apk
 ```
 
 ### 三步开始
@@ -124,7 +124,10 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `core/src/test/test_audit.c`：`NETLINK_AUDIT` 假 EAFNOSUPPORT 约定
 - `core/src/test/test_supervisor_wake.c`：ART 多线程环境下 self-pipe 唤醒回归测试
 - `core/src/test/test_seccomp_sigsys.c`：`SIGSYS` → `-ENOSYS` 兜底回归测试
-- `core/src/test/bench_layers.c`：路径翻译分层基准（仅打印）
+- `core/src/test/test_seccomp_filter.c`：seccomp 过滤器逐条核对与真内核验证（含参数门控）
+- `core/src/test/test_mem.c`：tracee 内存批量读写回归测试
+- `core/src/test/test_elf.c`：exec 计划构建测试（一次 open 探测、字符串池一次写入、脚本嵌套 ld.so、超长 argv 回退）
+- `core/src/test/bench_layers.c`：分层基准（读串、线程状态查找、exec argv 批量读写，仅打印）
 - `tools/termtest/.../SnapshotTest.java`：终端快照与回滚定位（纯 JVM）
 - `tools/check_syscalls.py`：用 NDK 头文件核对翻译表，防止系统调用号冲突
 
@@ -164,7 +167,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 | 现象 | 处理 |
 |---|---|
-| `cd /mnt/phone` 报 `No such file or directory` | 确认核心 APK 为 1.32，覆盖安装后彻底结束两个 App 并新建会话 |
+| `cd /mnt/phone` 报 `No such file or directory` | 确认核心 APK 为 1.33，覆盖安装后彻底结束两个 App 并新建会话 |
 | `ping` 能解析域名，`git` / `curl` 报 `Could not resolve host` | DNS 服务器不可达或超时，修改 `/etc/resolv.conf`（见“已知限制”中的 DNS 一条） |
 | 迁移后 `codebuddy` 等命令 `command not found` | 核心界面点「补回旧版缺少的文件（npm 等）」，并确认 `/root/.bashrc` 中 PATH 未被覆盖 |
 | 终端整页无输出 | 查看 4 秒后屏幕上的核心日志，或按第「排查问题」中的 logcat 过滤查看 |
@@ -172,7 +175,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本 **1.32**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本 **1.33**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -214,4 +217,4 @@ CHANGELOG.md                           版本更新日志
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request：报告问题时请附上机型、Android 版本、APK 版本（`AuraASL/1.32` 构建串）以及相关 logcat 输出。
+欢迎提交 Issue 与 Pull Request：报告问题时请附上机型、Android 版本、APK 版本（`AuraASL/1.33` 构建串）以及相关 logcat 输出。

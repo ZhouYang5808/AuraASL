@@ -291,8 +291,28 @@ public final class TerminalEmulator {
 
     public synchronized void feed(byte[] data, int len) {
         receivedBytes += len;
-        for (int i = 0; i < len; i++) {
-            int b = data[i] & 0xFF;
+        for (int i = 0; i < len; ) {
+            /*
+             * 快速路径（1.33）：普通输出（ls/apt/cat）95% 以上是连续的可打印
+             * ASCII。以前每个字节都要走 feed -> handleByte -> ground -> putChar
+             * 四次调用和一次 charWidth/边界检查。这里在 GROUND 状态一次吃掉
+             * 整段可打印 ASCII，按行成批写入 cell，语义与逐字节 putChar 完全一致
+             * （包括 cx==cols 的待折行与自动滚屏）。
+             */
+            if (state == S_GROUND && utfNeed == 0) {
+                int j = i;
+                while (j < len) {
+                    int c = data[j] & 0xFF;
+                    if (c < 0x20 || c >= 0x7F) break;
+                    j++;
+                }
+                if (j > i) {
+                    asciiRun(data, i, j);
+                    i = j;
+                    continue;
+                }
+            }
+            int b = data[i++] & 0xFF;
             if (utfNeed > 0) {
                 if ((b & 0xC0) == 0x80) {
                     utfCp = (utfCp << 6) | (b & 0x3F);
@@ -318,6 +338,41 @@ public final class TerminalEmulator {
             }
         }
         version++;
+    }
+
+    /* data[from..to) 全是 0x20..0x7E：每字符宽度 1、无控制语义 */
+    private void asciiRun(byte[] data, int from, int to) {
+        Screen s = cur;
+        if (s.rows <= 0 || s.cols <= 0) return;
+        if (s.cy < 0) s.cy = 0;
+        else if (s.cy >= s.rows) s.cy = s.rows - 1;
+        if (s.cx < 0) s.cx = 0;
+        else if (s.cx > s.cols) s.cx = s.cols;
+
+        short sfg = (short) fg, sbg = (short) bg, sattr = (short) attr;
+        int i = from;
+        while (i < to) {
+            if (s.cx >= s.cols) {
+                s.cx = 0;
+                lineFeed();
+                continue;
+            }
+            int n = s.cols - s.cx;
+            int rem = to - i;
+            if (n > rem) n = rem;
+            int idx = s.cy * s.cols + s.cx;
+            char[] text = s.text;
+            short[] afg = s.fg, abg = s.bg, aattr = s.attr;
+            for (int k = 0; k < n; k++) {
+                int j = idx + k;
+                text[j] = (char) (data[i + k] & 0xFF);
+                afg[j] = sfg;
+                abg[j] = sbg;
+                aattr[j] = sattr;
+            }
+            s.cx += n;
+            i += n;
+        }
     }
 
     private void emit(int cp) {

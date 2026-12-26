@@ -416,6 +416,7 @@ static unsigned long g_stat_sampled;
 static unsigned long g_poll_wake;        /* ppoll 被管道叫醒的次数 */
 static unsigned long g_poll_eintr;       /* ppoll 被 SIGCHLD 打断的次数 */
 static unsigned long g_poll_timeout;     /* ppoll 等满 100ms 超时的次数 */
+static unsigned long g_stat_spin;        /* 自旋窗口里直接收走的停点（未经过 ppoll） */
 static struct timespec g_stat_last;
 static int g_stat_on;
 
@@ -459,11 +460,11 @@ static void stat_tick(void)
      * 停点全靠管道唤醒，若超时占绝大多数，说明每次都要等 poll 的 1 秒
      * 超时才去捞停点 —— 表现就是"每秒一个停点、几乎不前进"。
      */
-    WLOG("性能：%.0f 停点/秒，%.0f 次路径改写/秒，%.1f us/停点，"
-         "唤醒 管道%lu/信号%lu/超时%lu，模式=%s",
+    WLOG("性能：%.0f 停点/秒，%.0f 次路径改写/秒，%.1f us/停点，模式=%s，"
+         "唤醒 管道%lu/信号%lu/超时%lu/自旋%lu",
          (double)g_stat_stops / dt, (double)g_stat_rewrites / dt, avg,
-         g_poll_wake, g_poll_eintr, g_poll_timeout,
-         g_cfg.seccomp ? "seccomp-bpf" : "全量 ptrace");
+         g_cfg.seccomp ? "seccomp-bpf" : "全量 ptrace",
+         g_poll_wake, g_poll_eintr, g_poll_timeout, g_stat_spin);
     g_stat_stops = 0;
     g_stat_rewrites = 0;
     g_stat_ns = 0;
@@ -471,43 +472,22 @@ static void stat_tick(void)
     g_poll_wake = 0;
     g_poll_eintr = 0;
     g_poll_timeout = 0;
+    g_stat_spin = 0;
     g_stat_last = now;
 }
 
 /*
  * 这个路径参数对应的 dirfd 是哪个寄存器。
  *
- * aarch64 的 *at 系列统一是 (dirfd, path[, ...])，所以路径参数下标 idx>0
- * 时 dirfd 就在 idx-1；其余（chdir / truncate / statfs / xattr / execve）
- * 没有 dirfd，按 AT_FDCWD 处理。两条都写清楚，防止以后往表里加条目时
- * 把某个非 *at 调用误当成有 dirfd。
+ * 翻译表里所有"路径下标 > 0"的条目都是 *at 族：aarch64 上它们统一是
+ * (dirfd, path[, ...])，所以 dirfd 就在 idx-1。路径下标为 0 的
+ * （chdir / truncate / statfs / xattr / execve）没有 dirfd，按 AT_FDCWD 处理。
+ * 1.33：以前这里对 19 个 syscall 号做一次 switch，而结果完全由下标决定，
+ * 直接写成一条规则，少一次分支。
  */
-static int path_arg_dfd(long nr, const struct wsl1_regs *r, int idx)
+static int path_arg_dfd(const struct wsl1_regs *r, int idx)
 {
-    switch (nr) {
-    case __NR_openat:
-    case __NR_openat2:
-    case __NR_newfstatat:
-    case __NR_statx:
-    case __NR_faccessat:
-    case __NR_faccessat2:
-    case __NR_unlinkat:
-    case __NR_mkdirat:
-    case __NR_fchmodat:
-    case __NR_utimensat:
-    case __NR_inotify_add_watch:
-    case __NR_fchownat:
-    case __NR_mknodat:
-    case __NR_readlinkat:
-    case __NR_renameat:
-    case __NR_renameat2:
-    case __NR_linkat:
-    case __NR_symlinkat:
-    case __NR_execveat:
-        return (idx > 0) ? (int)(long)r->regs[idx - 1] : AT_FDCWD;
-    default:
-        return AT_FDCWD;
-    }
+    return (idx > 0) ? (int)(long)r->regs[idx - 1] : AT_FDCWD;
 }
 
 /* 返回 0 = 改写失败（调用方必须拒绝这次 syscall） */
@@ -515,7 +495,7 @@ static int rewrite_path_arg(pid_t tid, struct wsl1_regs *r, int idx)
 {
     char in[WSL1_MAXPATH], out[WSL1_MAXPATH * 2];
     uintptr_t addr = r->regs[idx];
-    int dfd = path_arg_dfd((long)r->regs[8], r, idx);
+    int dfd = path_arg_dfd(r, idx);
     if (!addr) return 1;
     if (wmem_readstr(tid, addr, in, sizeof(in))) return 1;   /* 读不到就交给内核 */
     if (!in[0]) return 1;
@@ -555,19 +535,36 @@ static void handle_exec(pid_t tid, struct wsl1_regs *r, int idx)
 
     wpath_translate_at(tid, dfd, in, out, sizeof(out));
 
-    /* 读 tracee 的 argv（用于拼新的 argv）：指针数组一次批量读回 */
+    /* 读 tracee 的 argv（用于拼新的 argv）：指针数组 + 字符串都批量读回 */
     uintptr_t avp = r->regs[idx + 1];
     if (avp) {
         uintptr_t ptrs[256];
         int np = wmem_read_ptrs(tid, avp, ptrs, 255);
+        enum { AV_BATCH = 16, AV_SLOT = 2048 };
+        char slots[AV_BATCH * AV_SLOT];
+        char one[WSL1_MAXPATH];
+        int stop = 0;
 
-        for (int i = 0; i < np; i++) {
-            char buf[WSL1_MAXPATH];
-            if (!ptrs[i]) break;
-            if (wmem_readstr(tid, ptrs[i], buf, sizeof(buf))) break;
-            argv[ac] = strdup(buf);
-            if (!argv[ac]) break;
-            ac++;
+        for (int i = 0; i < np && !stop; ) {
+            int take = np - i;
+            if (take > AV_BATCH) take = AV_BATCH;
+
+            int batch_ok = wmem_readstrs(tid, ptrs + i, take, slots, AV_SLOT);
+            for (int j = 0; j < take; j++) {
+                const char *s;
+                if (batch_ok) {
+                    s = slots + (size_t)j * AV_SLOT;
+                } else {
+                    /* 有串超过槽或跨页：这一批退回逐个读，慢但一定正确 */
+                    if (wmem_readstr(tid, ptrs[i + j], one, sizeof(one))) { stop = 1; break; }
+                    s = one;
+                }
+                if (ac >= 255) { stop = 1; break; }
+                argv[ac] = strdup(s);
+                if (!argv[ac]) { stop = 1; break; }
+                ac++;
+            }
+            i += take;
         }
     }
     argv[ac] = NULL;
@@ -581,7 +578,7 @@ static void handle_exec(pid_t tid, struct wsl1_regs *r, int idx)
                  ac > 0 ? argv[0] : "-", ac > 1 ? argv[1] : "", ac > 2 ? argv[2] : "");
         remember_exec(in, plan.path, argv, ac);
         if (plan.valid) {
-            uintptr_t np = wmem_str(tid, plan.path);
+            uintptr_t np = plan.path_addr ? plan.path_addr : wmem_str(tid, plan.path);
             if (np) {
                 r->regs[idx] = np;
                 r->regs[idx + 1] = plan.argv_addr;
@@ -641,30 +638,77 @@ static void handle_symlink(pid_t tid, struct wsl1_regs *r, int tgt_idx, int link
 static int handle_two_paths(pid_t tid, struct wsl1_regs *r, int i1, int i2)
 {
     int args[2];
+    char in[2][WSL1_MAXPATH];
+    char out[2][WSL1_MAXPATH * 2];
+    uintptr_t ptrs[2] = { 0, 0 };
+    int changed[2] = { 0, 0 };
+
     args[0] = i1;
     args[1] = i2;
 
+    /*
+     * 1.33：两个路径的读取合并成一次 process_vm_readv（wmem_readstrs），
+     * 两条都需要改写时再合并成一次 process_vm_writev（wmem_place_blob）。
+     * renameat 在 apt/dpkg 解包时每个文件一次，热路径上省一半系统调用。
+     * 批量读失败（串跨页/超长）时退回逐个读，行为与旧版一致。
+     */
     for (int k = 0; k < 2; k++) {
         int idx = args[k];
-        char in[WSL1_MAXPATH], out[WSL1_MAXPATH * 2];
+        if (idx >= 0 && r->regs[idx]) ptrs[k] = r->regs[idx];
+    }
 
-        if (idx < 0 || !r->regs[idx]) continue;
-        if (wmem_readstr(tid, r->regs[idx], in, sizeof(in))) continue;
-        if (!in[0]) continue;
-
-        {
-            int dfd = (idx > 0) ? (int)(long)r->regs[idx - 1] : AT_FDCWD;
-            wpath_translate_at(tid, dfd, in, out, sizeof(out));
+    if (ptrs[0] && ptrs[1]) {
+        if (!wmem_readstrs(tid, ptrs, 2, &in[0][0], WSL1_MAXPATH)) {
+            for (int k = 0; k < 2; k++)
+                if (wmem_readstr(tid, ptrs[k], in[k], sizeof(in[k])))
+                    in[k][0] = 0;
         }
-        if (!strcmp(in, out)) continue;
+    } else {
+        for (int k = 0; k < 2; k++)
+            if (ptrs[k] && wmem_readstr(tid, ptrs[k], in[k], sizeof(in[k])))
+                in[k][0] = 0;
+    }
 
-        uintptr_t na = wmem_str(tid, out);
-        if (!na) {
-            /* 和 rewrite_path_arg 一样：翻译失败就拒绝，绝不把虚拟路径交给真实根 */
-            WERR("双路径改写失败（tracee 栈空间不足）: %s", in);
+    for (int k = 0; k < 2; k++) {
+        int idx = args[k];
+        int dfd;
+
+        if (idx < 0 || !ptrs[k] || !in[k][0]) continue;
+        dfd = (idx > 0) ? (int)(long)r->regs[idx - 1] : AT_FDCWD;
+        wpath_translate_at(tid, dfd, in[k], out[k], sizeof(out[k]));
+        if (strcmp(in[k], out[k])) changed[k] = 1;
+    }
+
+    if (changed[0] && changed[1]) {
+        size_t l0 = strlen(out[0]) + 1;
+        size_t l1 = strlen(out[1]) + 1;
+        size_t offs[2] = { 0, l0 };
+        uintptr_t addrs[2];
+        char blob[WSL1_MAXPATH * 4];
+
+        if (l0 + l1 > sizeof(blob)) return 0;
+        memcpy(blob, out[0], l0);
+        memcpy(blob + l0, out[1], l1);
+        if (wmem_place_blob(tid, blob, l0 + l1, offs, 2, addrs)) {
+            WERR("双路径改写失败（tracee 栈空间不足）: %s / %s", in[0], in[1]);
             return 0;
         }
-        r->regs[idx] = na;
+        r->regs[args[0]] = addrs[0];
+        r->regs[args[1]] = addrs[1];
+        return 1;
+    }
+
+    for (int k = 0; k < 2; k++) {
+        uintptr_t na;
+
+        if (!changed[k]) continue;
+        na = wmem_str(tid, out[k]);
+        if (!na) {
+            /* 和 rewrite_path_arg 一样：翻译失败就拒绝，绝不把虚拟路径交给真实根 */
+            WERR("双路径改写失败（tracee 栈空间不足）: %s", in[k]);
+            return 0;
+        }
+        r->regs[args[k]] = na;
     }
     return 1;
 }
@@ -873,7 +917,7 @@ static int entry_stop(pid_t tid, struct tstate *ts)
         break;
     }
 
-    if (memcmp(&orig, &r, sizeof(r)) != 0) setregs(tid, &r);
+    if (memcmp(orig.regs, r.regs, 9 * sizeof(uint64_t)) != 0) setregs(tid, &r);
     return need;
 }
 
@@ -1507,44 +1551,188 @@ int wsl1_seccomp_ok(void)
 }
 
 /*
- * 过滤器由 seccomp_filter.c 生成：二分查找（不再逐条线性比较）+
- * 能在内核里直接给出结果的调用不再进 ptrace。
- *
- * 这里只负责把翻译表翻译成 wsf_entry：
+ * 把翻译表翻译成 seccomp 规则（1.32 / 1.33）：
  *   - K_FAKE0：mount/chroot/setuid/chown 家族 —— 语义就是"丢弃这次调用、
  *     返回 0"，直接用 SECCOMP_RET_ERRNO|0 让内核返回 0，零停点。
- *     （dpkg 每解包一个文件就 fchownat 一次，以前每次 入口+出口 两个停点。）
  *   - K_GETUID：fake_root 打开时 getuid/geteuid/getgid/getegid 返回 0，
- *     同样可以内核直接返回；fake_root 关闭时照旧 TRACE。
+ *     同样内核直接返回；fake_root 关闭时直接 ALLOW（本来也不用停）。
+ *   - K_UNAME：fake_uname 关闭时同样 ALLOW。
+ *   - K_SOCK：只有 socket(AF_NETLINK, *, NETLINK_AUDIT) 需要按"内核无审计"
+ *     返回 EAFNOSUPPORT（97），由过滤器直接回；其余 socket 一律 ALLOW，
+ *     不再为普通的 socket() 付出一个 ptrace 停点。
+ *   - K_MKNOD：字符/块设备节点一直是"假成功返回 0"，直接由过滤器回 0；
+ *     其余 mknodat（普通文件/FIFO/符号链接…）仍 TRACE 走路径翻译。
  *   - 其余一律 SECCOMP_RET_TRACE，交给监管线程翻译。
+ *
+ * g_by_nr 是 spec_init() 建的表（已经在监管线程里初始化过），按它取
+ * 条目自然就去掉了重复号（保留先登记的那条，与热路径查表一致）。
  */
-int wsl1_install_seccomp(void)
+static int build_seccomp_entries(struct wsf_entry *ents, int max)
 {
-    struct sock_filter f[512];
-    struct wsf_entry ents[WSL1_SECCOMP_MAX_ENTRIES];
-    struct sock_fprog prog;
-    int n = 0, k;
+    int n = 0;
 
-    /*
-     * g_by_nr 是 spec_init() 建的表（已经在监管线程里初始化过），按它取
-     * 条目自然就去掉了重复号（保留先登记的那条，与热路径查表一致）。
-     */
-    for (int i = 0; g_spec[i].kind != K_NONE && n < WSL1_SECCOMP_MAX_ENTRIES; i++) {
+    for (int i = 0; g_spec[i].kind != K_NONE && n < max; i++) {
         long nr = g_spec[i].nr;
+        struct wsf_entry *e;
+
         if (nr <= 0 || nr >= SPEC_MAX) continue;
         if (g_by_nr[nr] != &g_spec[i]) continue;
 
-        ents[n].nr = nr;
-        if (g_spec[i].kind == K_FAKE0) {
-            ents[n].action = WSF_ERRNO0;
-        } else if (g_spec[i].kind == K_GETUID && g_cfg.fake_root) {
-            ents[n].action = WSF_ERRNO0;
-        } else {
-            ents[n].action = WSF_TRACE;
+        e = &ents[n];
+        memset(e, 0, sizeof(*e));
+        e->nr = nr;
+
+        switch (g_spec[i].kind) {
+        case K_FAKE0:
+            e->action = WSF_ERRNO0;
+            break;
+        case K_GETUID:
+            e->action = g_cfg.fake_root ? WSF_ERRNO0 : WSF_ALLOW;
+            break;
+        case K_UNAME:
+            e->action = g_cfg.fake_uname ? WSF_TRACE : WSF_ALLOW;
+            break;
+        case K_SOCK:
+            e->action = WSF_ERRNO;
+            e->data = EAFNOSUPPORT;
+            e->gate = WSF_GATE_ARG2;
+            e->gate_arg = g_spec[i].a1;          /* domain：socket 的下标 0 */
+            e->gate_mask = 0xffffffffu;
+            e->gate_val = (uint32_t)WSL1_AF_NETLINK;
+            e->gate2_arg = g_spec[i].a2;         /* protocol：下标 2 */
+            e->gate2_mask = 0xffffffffu;
+            e->gate2_val = (uint32_t)WSL1_NETLINK_AUDIT;
+            e->else_action = WSF_ELSE_ALLOW;
+            break;
+        case K_MKNOD:
+            /*
+             * mode 紧跟在 path 后面（mknodat 的 a1=1 是路径 → mode 下标 2）。
+             * 设备节点 = (mode & S_IFMT) ∈ {S_IFCHR(0x2000), S_IFBLK(0x6000)}，
+             * 用两条与比较表达：(mode & 0x9000)==0 且 (mode & 0x2000)==0x2000。
+             * 验证：CHR 0x2000 ✓、BLK 0x6000 ✓；DIR 0x4000 第二条不过；
+             *       LNK 0xA000 第一条不过；REG 0x8000 第一条不过；FIFO 0x1000 第一条不过。
+             */
+            e->action = WSF_ERRNO0;
+            e->gate = WSF_GATE_ARG2;
+            e->gate_arg = g_spec[i].a1 + 1;
+            e->gate_mask = 0x9000u;
+            e->gate_val = 0;
+            e->gate2_arg = e->gate_arg;
+            e->gate2_mask = 0x2000u;
+            e->gate2_val = 0x2000u;
+            e->else_action = WSF_ELSE_TRACE;
+            break;
+        default:
+            e->action = WSF_TRACE;
+            break;
         }
         n++;
     }
+    return n;
+}
 
+static uint32_t wsf_ret_of(int action, int data)
+{
+    switch (action) {
+    case WSF_TRACE:  return SECCOMP_RET_TRACE;
+    case WSF_ALLOW:  return SECCOMP_RET_ALLOW;
+    case WSF_ERRNO0: return SECCOMP_RET_ERRNO | 0u;
+    case WSF_ERRNO:  return SECCOMP_RET_ERRNO | ((uint32_t)data & 0xffffu);
+    default:         return SECCOMP_RET_KILL_PROCESS;
+    }
+}
+
+/*
+ * 监管线程启动时自检生成的过滤器（1.33）。
+ *
+ * 判定树/门控是生成的，偏移算错不会报错，只会静默把某条 syscall 变成
+ * ALLOW 或 TRACE。这里在装进会话之前先用内置解释器把每条规则（含门控的
+ * 命中/未命中两侧）和 0..511 的未登记号都过一遍；失败就退回全量 ptrace。
+ * 只在开会话时跑一次，耗时微秒级。顺便把规则数与指令数写进日志，方便
+ * 对照版本。
+ */
+static void seccomp_audit(void)
+{
+    struct sock_filter f[WSL1_SECCOMP_MAX_INSNS];
+    struct wsf_entry ents[WSL1_SECCOMP_MAX_ENTRIES];
+    unsigned char listed[SPEC_MAX];
+    int n, k, bad = -1;
+
+    if (!g_cfg.seccomp) return;
+
+    n = build_seccomp_entries(ents, WSL1_SECCOMP_MAX_ENTRIES);
+    k = wsl1_seccomp_build(ents, n, (uint32_t)AUDIT_ARCH_AARCH64, f,
+                           (int)(sizeof(f) / sizeof(f[0])));
+    if (k < 0) {
+        WERR("seccomp 过滤器生成失败（规则 %d 条），退回全量 ptrace", n);
+        g_cfg.seccomp = 0;
+        wsl1_seccomp_disable();
+        return;
+    }
+
+    memset(listed, 0, sizeof(listed));
+    for (int i = 0; i < n; i++) {
+        uint32_t args[6] = { 0, 0, 0, 0, 0, 0 };
+        uint32_t want = wsf_ret_of(ents[i].action, ents[i].data);
+
+        if (ents[i].nr > 0 && ents[i].nr < SPEC_MAX) listed[ents[i].nr] = 1;
+        if (ents[i].gate != WSF_GATE_NONE) {
+            int a = ents[i].gate_arg;
+            args[a] = ents[i].gate_val & ents[i].gate_mask;
+            if (ents[i].gate == WSF_GATE_ARG2) {
+                int b = ents[i].gate2_arg;
+                args[b] |= ents[i].gate2_val & ents[i].gate2_mask;
+            }
+        }
+        if (wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, (int)ents[i].nr, args) != want) {
+            bad = i;
+            break;
+        }
+        if (ents[i].gate != WSF_GATE_NONE) {
+            /* 全 0 参数：门控不命中时应给出 else 动作（若恰好命中则按命中算） */
+            int zero_match = (ents[i].gate_val == 0);
+            if (ents[i].gate == WSF_GATE_ARG2) zero_match = zero_match && (ents[i].gate2_val == 0);
+            uint32_t zargs[6] = { 0, 0, 0, 0, 0, 0 };
+            uint32_t zwant = zero_match ? want :
+                (ents[i].else_action == WSF_ELSE_TRACE ? SECCOMP_RET_TRACE : SECCOMP_RET_ALLOW);
+            if (wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, (int)ents[i].nr, zargs) != zwant) {
+                bad = i;
+                break;
+            }
+        }
+    }
+    if (bad < 0) {
+        for (int nr = 0; nr < SPEC_MAX; nr++) {
+            if (listed[nr]) continue;
+            if (wsl1_seccomp_eval(f, k, AUDIT_ARCH_AARCH64, nr, NULL) != SECCOMP_RET_ALLOW) {
+                bad = nr;
+                break;
+            }
+        }
+    }
+    if (bad >= 0) {
+        WERR("seccomp 过滤器自检失败（条目 %d），退回全量 ptrace", bad);
+        g_cfg.seccomp = 0;
+        wsl1_seccomp_disable();
+        return;
+    }
+    if (wsl1_seccomp_eval(f, k, AUDIT_ARCH_X86_64, 56, NULL) != SECCOMP_RET_KILL_PROCESS) {
+        WERR("seccomp 过滤器架构检查异常，退回全量 ptrace");
+        g_cfg.seccomp = 0;
+        wsl1_seccomp_disable();
+        return;
+    }
+    WLOG("seccomp 过滤器自检通过：%d 条规则，%d 条 BPF 指令", n, k);
+}
+
+int wsl1_install_seccomp(void)
+{
+    struct sock_filter f[WSL1_SECCOMP_MAX_INSNS];
+    struct wsf_entry ents[WSL1_SECCOMP_MAX_ENTRIES];
+    struct sock_fprog prog;
+    int n, k;
+
+    n = build_seccomp_entries(ents, WSL1_SECCOMP_MAX_ENTRIES);
     k = wsl1_seccomp_build(ents, n, (uint32_t)AUDIT_ARCH_AARCH64, f,
                            (int)(sizeof(f) / sizeof(f[0])));
     if (k < 0) return -1;
@@ -2150,6 +2338,7 @@ static void *supervisor_main(void *arg)
          */
         int handled = 0, more = 0;
         uint64_t spin_until = 0;
+        int spin_iter = 0;
         for (;;) {
             int st = 0;
             pid_t pid = waitpid(-1, &st, __WALL | WNOHANG);
@@ -2167,18 +2356,31 @@ static void *supervisor_main(void *arg)
                     handle_stop(pid, st);
                 }
                 handled++;
+                if (handled > 1) g_stat_spin++;
                 /*
-                 * 自旋窗口按时间算而不是按次数：次数在快机器上可能只覆盖
-                 * 几十微秒，而 tracee 被 CONT 之后要跑一段用户态才会撞上下
-                 * 一个 syscall。1 毫秒足够覆盖一整串连续的 openat/stat，
-                 * 又不会在真空闲时空转太久。
+                 * 自旋窗口按时间算而不是按次数：tracee 被 CONT 之后要跑
+                 * 一段用户态才会撞上下一个 syscall。同一串里的间隔通常
+                 * 只有几微秒（openat 之后紧跟 newfstatat/read），250 微秒
+                 * 足够覆盖；1.33 以前是 1 毫秒，交互打字时每次回车都要
+                 * 白烧 1 毫秒 CPU，在省电核上反而和访客抢时间。
                  */
-                spin_until = now_ns() + 1000000ull;
+                spin_until = now_ns() + 250000ull;
+                spin_iter = 0;
                 if (handled >= 512) { more = 1; break; }   /* 让出一次，避免饿死 spawn */
                 continue;
             }
             if (pid < 0 && errno == EINTR) continue;
-            if (handled > 0 && now_ns() < spin_until) continue;
+            /* 一个子进程都没有了（比如刚关闭了会话）：没必要再自旋等 */
+            if (pid < 0 && errno == ECHILD) break;
+            if (handled > 0) {
+                /*
+                 * 时钟只在每 8 圈查一次：时钟是 vDSO 也很便宜，但一圈
+                 * waitpid 只有几百纳秒，每圈都取时间会让自旋的账算反。
+                 */
+                if (++spin_iter < 8) continue;
+                spin_iter = 0;
+                if (now_ns() < spin_until) continue;
+            }
             break;
         }
         if (handled) {
@@ -2239,6 +2441,7 @@ static void supervisor_init(void)
     }
 
     spec_init();
+    seccomp_audit();
     if (clock_gettime(CLOCK_MONOTONIC_COARSE, &g_stat_last) == 0) g_stat_on = 1;
 
     struct sigaction sa;
