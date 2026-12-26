@@ -107,7 +107,7 @@ public final class MiniShell {
                 if ("README.txt".equals(arg) || "readme.txt".equals(arg)) {
                     screen.add("AuraASL 桌面 1.0 —— Ubuntu 风格图形桌面（横屏）");
                     screen.add("右上角「键盘」按钮：左右两侧伸出半透明分体键盘");
-                    screen.add("再按一次收起，回到鼠标模式。");
+                    screen.add("再按一次收起，回到触控桌面。");
                 } else if (arg.isEmpty()) {
                     screen.add("用法：cat README.txt");
                 } else {

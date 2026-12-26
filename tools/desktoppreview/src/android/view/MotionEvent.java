@@ -9,22 +9,30 @@ public class MotionEvent {
     public static final int ACTION_POINTER_UP = 6;
 
     private int action;
-    private float x, y;
+    private int actionIndex;
+    private int[] ids;
+    private float[] xs, ys;
 
     public static MotionEvent obtain(int action, float x, float y) {
+        return obtainMulti(action, 0, new int[]{0}, new float[]{x}, new float[]{y});
+    }
+
+    public static MotionEvent obtainMulti(int action, int actionIndex, int[] ids, float[] xs, float[] ys) {
         MotionEvent e = new MotionEvent();
         e.action = action;
-        e.x = x;
-        e.y = y;
+        e.actionIndex = actionIndex;
+        e.ids = ids.clone();
+        e.xs = xs.clone();
+        e.ys = ys.clone();
         return e;
     }
 
     public int getActionMasked() { return action; }
-    public int getActionIndex() { return 0; }
-    public int getPointerCount() { return 1; }
-    public int getPointerId(int i) { return 0; }
-    public float getX() { return x; }
-    public float getY() { return y; }
-    public float getX(int i) { return x; }
-    public float getY(int i) { return y; }
+    public int getActionIndex() { return actionIndex; }
+    public int getPointerCount() { return ids.length; }
+    public int getPointerId(int i) { return ids[i]; }
+    public float getX() { return xs[0]; }
+    public float getY() { return ys[0]; }
+    public float getX(int i) { return xs[i]; }
+    public float getY(int i) { return ys[i]; }
 }

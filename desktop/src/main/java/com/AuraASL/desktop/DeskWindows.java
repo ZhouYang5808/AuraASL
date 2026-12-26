@@ -53,6 +53,12 @@ final class DeskWindows {
         // 文件
         int filesSel = -1;
 
+        // 双指滚轮：内容纵向滚动（像素）
+        float scrollY;
+        float maxScrollPx;
+        boolean followBottom = true;   // 终端：新输出时贴底
+        boolean followCaret = true;    // 编辑器：输入时跟随光标
+
         // 键盘弹出时的“可见条带”适配
         boolean fitted;
         float preX, preY, preW, preH;
@@ -217,6 +223,23 @@ final class DeskWindows {
         return null;
     }
 
+    // ---------------- 双指滚轮 ----------------
+
+    /** 双指上下滑：dyPx > 0 表示手指向下滑（往前翻，看更早的内容） */
+    boolean scroll(float dyPx) {
+        Win w = wins.isEmpty() ? null : wins.get(wins.size() - 1);
+        if (w == null) return false;
+        if (w.app != APP_TERMINAL && w.app != APP_EDITOR && w.app != APP_FILES) return false;
+        float before = w.scrollY;
+        w.scrollY = Ui.clamp(w.scrollY - dyPx, 0f, Math.max(0f, w.maxScrollPx));
+        if (w.app == APP_TERMINAL) {
+            w.followBottom = w.scrollY >= w.maxScrollPx - 0.5f;
+        } else if (w.app == APP_EDITOR) {
+            w.followCaret = false;
+        }
+        return w.scrollY != before;
+    }
+
     // ---------------- 文本输入路由 ----------------
 
     private Win focusedText() {
@@ -239,9 +262,11 @@ final class DeskWindows {
         Win w = targetOrOpen();
         if (w.app == APP_EDITOR) {
             w.buf.insert(c);
+            w.followCaret = true;
         } else {
             if (w.input.length() > 400) w.input.setLength(400);
             w.input.append(c);
+            w.followBottom = true;
         }
     }
 
@@ -250,21 +275,31 @@ final class DeskWindows {
         if (w == null) return;
         if (w.app == APP_EDITOR) {
             w.buf.backspace();
-        } else if (w.input.length() > 0) {
-            w.input.setLength(w.input.length() - 1);
+            w.followCaret = true;
+        } else {
+            if (w.input.length() > 0) w.input.setLength(w.input.length() - 1);
+            w.followBottom = true;
         }
     }
 
     void deleteForward() {
         Win w = focusedText();
-        if (w != null && w.app == APP_EDITOR) w.buf.deleteForward();
+        if (w != null && w.app == APP_EDITOR) {
+            w.buf.deleteForward();
+            w.followCaret = true;
+        }
     }
 
     void tab() {
         Win w = focusedText();
         if (w == null) return;
-        if (w.app == APP_EDITOR) w.buf.insert("  ");
-        else w.input.append("  ");
+        if (w.app == APP_EDITOR) {
+            w.buf.insert("  ");
+            w.followCaret = true;
+        } else {
+            w.input.append("  ");
+            w.followBottom = true;
+        }
     }
 
     void enter() {
@@ -272,6 +307,7 @@ final class DeskWindows {
         if (w == null) return;
         if (w.app == APP_EDITOR) {
             w.buf.insert('\n');
+            w.followCaret = true;
             return;
         }
         String line = w.input.toString();
@@ -281,6 +317,7 @@ final class DeskWindows {
         }
         w.histIdx = w.hist.size();
         w.shell.run(line);
+        w.followBottom = true;
         w.input.setLength(0);
         while (w.shell.screen().size() > 300) w.shell.screen().remove(0);
     }
@@ -291,6 +328,7 @@ final class DeskWindows {
         if (w.app == APP_EDITOR) {
             if (dir == KeyboardLayout.ACT_LEFT) w.buf.moveLeft();
             else if (dir == KeyboardLayout.ACT_RIGHT) w.buf.moveRight();
+            w.followCaret = true;
             return;
         }
         // 终端：↑ / ↓ 翻命令历史
@@ -310,6 +348,7 @@ final class DeskWindows {
             }
             w.input.setLength(0);
             if (w.histIdx >= 0 && w.histIdx < w.hist.size()) w.input.append(w.hist.get(w.histIdx));
+            w.followBottom = true;
         }
     }
 
@@ -319,6 +358,7 @@ final class DeskWindows {
         if (w != null && w.app == APP_TERMINAL) {
             w.shell.screen().add(w.shell.prompt() + w.input + "^C");
             w.input.setLength(0);
+            w.followBottom = true;
         }
     }
 
@@ -328,6 +368,7 @@ final class DeskWindows {
         if (w != null && w.app == APP_TERMINAL) {
             w.shell.clear();
             w.input.setLength(0);
+            w.followBottom = true;
         }
     }
 
@@ -340,7 +381,7 @@ final class DeskWindows {
             float cellW = (w.w - 2f * padX) / 4f;
             float cellH = 80f * d;
             float gx = px - (w.x + padX);
-            float gy = py - (contentTop + 40f * d);
+            float gy = py - (contentTop + 36f * d + 8f * d) + w.scrollY;
             if (gx >= 0 && gy >= 0) {
                 int col = (int) (gx / cellW);
                 int row = (int) (gy / cellH);
@@ -443,6 +484,22 @@ final class DeskWindows {
         } finally {
             c.restore();
         }
+
+        // 滚动条（可滚动时显示，橙色半透明小条）
+        if (w.maxScrollPx > 0.5f) {
+            float viewH = w.h - hh;
+            float trackH = viewH - 12f * d;
+            if (trackH > 12f * d) {
+                float ratio = viewH / (viewH + w.maxScrollPx);
+                float barH = Math.max(24f * d, trackH * ratio);
+                float t = w.scrollY / w.maxScrollPx;
+                float sby = w.y + hh + 6f * d + t * (trackH - barH);
+                u.f.setStyle(Paint.Style.FILL);
+                u.f.setColor(0x66E95420);
+                c.drawRoundRect(w.x + w.w - 5.5f * d, sby, w.x + w.w - 2.5f * d, sby + barH,
+                        2f * d, 2f * d, u.f);
+            }
+        }
         c.restore();
 
         // 外框
@@ -512,13 +569,21 @@ final class DeskWindows {
         }
 
         int total = lines.size();
-        int maxLines = Math.max(1, (int) ((hh - 2f * padY) / lineH));
-        int start = Math.max(0, total - maxLines);
-        Paint.FontMetrics fm = mp.getFontMetrics();
-        float baseX = x + padX;
+        float viewH = hh - 2f * padY;
+        w.maxScrollPx = Math.max(0f, total * lineH - viewH);
+        if (w.followBottom) w.scrollY = w.maxScrollPx;
+        w.scrollY = Ui.clamp(w.scrollY, 0f, w.maxScrollPx);
 
-        for (int i = start; i < total; i++) {
-            float baseline = y + hh - padY - (total - 1 - i) * lineH - fm.descent;
+        Paint.FontMetrics fm = mp.getFontMetrics();
+        float fh = fm.descent - fm.ascent;
+        float topY = y + padY;
+        float baseX = x + padX;
+        int first = Math.max(0, (int) (w.scrollY / lineH));
+        for (int i = first; i < total; i++) {
+            float lineTop = topY + i * lineH - w.scrollY;
+            if (lineTop >= y + hh) break;
+            if (lineTop + lineH <= y) continue;
+            float baseline = lineTop + (lineH - fh) / 2f - fm.ascent;
             String line = lines.get(i);
             int kind = kinds.get(i);
             if (kind == 2 && i == firstInput && line.length() > 0) {
@@ -544,16 +609,19 @@ final class DeskWindows {
             }
         }
 
-        // 输入光标
+        // 输入光标（当前输入行可见时才画）
         if (!lines.isEmpty()) {
-            String lastLine = lines.get(total - 1);
-            float lastBase = y + hh - padY - fm.descent;
-            float cx = baseX + mp.measureText(lastLine) + 1f * d;
-            float cw = Math.max(2f * d, mp.measureText("M"));
-            if (cx + cw > x + ww - padX) cx = x + ww - padX - cw;
-            u.f.setStyle(Paint.Style.FILL);
-            u.f.setColor(0xE6E95420);
-            c.drawRect(cx, lastBase + fm.ascent, cx + cw, lastBase + fm.descent, u.f);
+            int li = total - 1;
+            float lineTop = topY + li * lineH - w.scrollY;
+            if (lineTop + lineH > y && lineTop < y + hh) {
+                float lastBase = lineTop + (lineH - fh) / 2f - fm.ascent;
+                float cx = baseX + mp.measureText(lines.get(li)) + 1f * d;
+                float cw = Math.max(2f * d, mp.measureText("M"));
+                if (cx + cw > x + ww - padX) cx = x + ww - padX - cw;
+                u.f.setStyle(Paint.Style.FILL);
+                u.f.setColor(0xE6E95420);
+                c.drawRect(cx, lastBase + fm.ascent, cx + cw, lastBase + fm.descent, u.f);
+            }
         }
     }
 
@@ -606,30 +674,40 @@ final class DeskWindows {
         String caretLineText = lines.get(caretLine);
         if (caretCol > caretLineText.length()) caretCol = caretLineText.length();
 
-        int maxLines = Math.max(1, (int) ((hh - 2f * padTop) / lineH));
-        int startLine = Math.max(0, caretLine - maxLines + 1);
+        float viewH = hh - 2f * padTop;
+        w.maxScrollPx = Math.max(0f, lines.size() * lineH - viewH);
+        if (w.followCaret) {
+            // 光标所在行保持在视口底部
+            w.scrollY = Ui.clamp(caretLine * lineH - viewH + lineH, 0f, w.maxScrollPx);
+        } else {
+            w.scrollY = Ui.clamp(w.scrollY, 0f, w.maxScrollPx);
+        }
 
         Paint.FontMetrics fm = u.t.getFontMetrics();
-        for (int i = startLine; i < lines.size(); i++) {
-            int row = i - startLine;
-            if (row >= maxLines) break;
-            float baseline = y + padTop + row * lineH + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent;
+        float fh = fm.descent - fm.ascent;
+        int first = Math.max(0, (int) (w.scrollY / lineH));
+        for (int i = first; i < lines.size(); i++) {
+            float lineTop = y + padTop + i * lineH - w.scrollY;
+            if (lineTop >= y + hh) break;
+            float baseline = lineTop + (lineH - fh) / 2f - fm.ascent;
             c.drawText(lines.get(i), x + padX, baseline, u.t);
         }
 
         if (text.isEmpty()) {
             u.t.setColor(0xFF9AA0A6);
-            float baseline = y + padTop + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent;
+            float baseline = y + padTop + (lineH - fh) / 2f - fm.ascent;
             c.drawText("在这里输入…", x + padX, baseline, u.t);
         }
 
         // 光标
-        int row = caretLine - startLine;
-        float baseline = y + padTop + row * lineH + (lineH - (fm.descent - fm.ascent)) / 2f - fm.ascent;
-        float cx = x + padX + u.t.measureText(caretLineText.substring(0, caretCol));
-        u.f.setStyle(Paint.Style.FILL);
-        u.f.setColor(0xFFE95420);
-        c.drawRect(cx, baseline + fm.ascent, cx + 1.8f * d, baseline + fm.descent, u.f);
+        float caretTop = y + padTop + caretLine * lineH - w.scrollY;
+        if (caretTop + lineH > y && caretTop < y + hh) {
+            float baseline = caretTop + (lineH - fh) / 2f - fm.ascent;
+            float cx = x + padX + u.t.measureText(caretLineText.substring(0, caretCol));
+            u.f.setStyle(Paint.Style.FILL);
+            u.f.setColor(0xFFE95420);
+            c.drawRect(cx, baseline + fm.ascent, cx + 1.8f * d, baseline + fm.descent, u.f);
+        }
     }
 
     // ---------------- 文件 ----------------
@@ -655,7 +733,14 @@ final class DeskWindows {
         float padX = 14f * d;
         float cellW = (ww - 2f * padX) / 4f;
         float cellH = 80f * d;
-        float gy0 = y + barH + 8f * d;
+        int rows = (FILE_ITEMS.length + 3) / 4;
+        float contentH = 8f * d + rows * cellH;
+        w.maxScrollPx = Math.max(0f, contentH - (hh - barH));
+        w.scrollY = Ui.clamp(w.scrollY, 0f, w.maxScrollPx);
+        float gy0 = y + barH + 8f * d - w.scrollY;
+
+        c.save();
+        c.clipRect(x, y + barH, x + ww, y + hh);
         for (int i = 0; i < FILE_ITEMS.length; i++) {
             int col = i % 4, row = i / 4;
             float cx = x + padX + col * cellW + cellW / 2f;
@@ -671,13 +756,16 @@ final class DeskWindows {
             u.setText(u.t, 11.5f * d, 0xFF33383D, false);
             u.textC(c, FILE_ITEMS[i], cx, cy + 22f * d, u.t);
         }
+        c.restore();
     }
+
+    // ---------------- 设置 ----------------
 
     // ---------------- 设置 ----------------
 
     private static final String[][] SETTINGS_ROWS = {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
-            {"输入", "触控鼠标：单指移动光标、轻点左键"},
+            {"输入", "直接点按 · 长按拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
             {"关于", "AuraASL 桌面 1.0 · com.AuraASL.desktop"},
     };
@@ -735,7 +823,7 @@ final class DeskWindows {
 
         String[] info = {
                 "包名　com.AuraASL.desktop",
-                "输入　触控鼠标 + 左右半透明分体键盘",
+                "输入　直接触控 + 双指滚轮 + 分体键盘",
                 "参考　Ubuntu 24.04 GNOME · Yaru 配色",
                 "实现　纯 Canvas 自绘，零 UI 三方库",
         };

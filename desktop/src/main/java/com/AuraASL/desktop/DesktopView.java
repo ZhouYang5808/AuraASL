@@ -3,10 +3,10 @@ package com.AuraASL.desktop;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.os.BatteryManager;
 import android.os.Handler;
@@ -23,9 +23,11 @@ import java.util.Locale;
 /**
  * AuraASL 桌面主视图：
  *  - 仿 Ubuntu 24.04 GNOME 横屏桌面：顶栏（活动 / 时钟 / 状态区 + 右上角「键盘」按钮）、左侧 Dock、桌面图标
- *  - 触控鼠标：单指拖动 = 移动光标，轻点 = 左键点击（点 Dock 开应用、拖标题栏移窗口、点 × 关窗口）
- *  - 右上角按钮：按下后左右两侧滑出半透明分体键盘；再按一次收起，回到常规鼠标桌面
- *  - 键盘打开时：双指可同时按左右半键盘，中间区域仍可当鼠标用
+ *  - 直接触控（不显示鼠标指针）：单指轻点 = 左键（点 Dock 开应用、点窗口按钮 / 文件网格 / 设置开关）
+ *  - 单指拖动窗口标题栏 = 移动窗口；长按桌面图标（约 0.4s）后拖动 = 摆放图标位置（会记住）
+ *  - 双指上下滑动 = 鼠标滚轮（滚动最上层窗口内容：终端历史 / 编辑器 / 文件列表）
+ *  - 右上角按钮：按下后左右两侧滑出半透明分体键盘；再按一次收起，回到触控桌面
+ *  - 键盘打开时：双指可同时按左右半键盘，中间区域仍可双指滚动
  */
 public final class DesktopView extends View {
     private static final int G_NONE = 0;
@@ -38,6 +40,8 @@ public final class DesktopView extends View {
     private static final int G_DESK_ICON = 7;
     private static final int G_OVERVIEW_ICON = 8;
     private static final int G_OVERVIEW_BG = 9;
+
+    private static final long LONG_PRESS_MS = 420;
 
     private static final int DOCK_APPS = 5;      // 前 5 个是应用
     private static final int DOCK_COUNT = 6;     // 最后一个是「显示应用程序」
@@ -58,8 +62,6 @@ public final class DesktopView extends View {
     private float deskIconX, deskIconY, deskIconStep, deskIconSize;
 
     private boolean overviewOpen;
-    private float cursorX, cursorY;
-    private boolean cursorInit;
 
     private int activePtr = -1;
     private final SparseBooleanArray kbPtrs = new SparseBooleanArray();
@@ -67,7 +69,32 @@ public final class DesktopView extends View {
     private boolean moved, dragging;
     private int gType = G_NONE, gIndex = -1;
     private DeskWindows.Win gWin;
-    private int hoverDock = -1;
+
+    // 桌面图标位置（长按拖动后可自由摆放，保存到 SharedPreferences）
+    private final float[] iconX = new float[2];
+    private final float[] iconY = new float[2];
+    private boolean iconPosInit;
+    private boolean iconDragging;
+    private int iconDragIdx = -1;
+    private float iconGrabDX, iconGrabDY;
+
+    // 双指滚轮
+    private boolean scrollMode;
+    private int scrollPtr1 = -1, scrollPtr2 = -1;
+    private float scrollLastAvgY;
+
+    private final Runnable longPressTask = new Runnable() {
+        @Override public void run() {
+            if (activePtr != -1 && !moved && !iconDragging && gType == G_DESK_ICON && gIndex >= 0) {
+                iconDragging = true;
+                iconDragIdx = gIndex;
+                iconGrabDX = iconX[gIndex] - downX;
+                iconGrabDY = iconY[gIndex] - downY;
+                performHapticFeedback(0);
+                invalidate();
+            }
+        }
+    };
 
     private String hintText;
     private long hintUntil;
@@ -77,7 +104,6 @@ public final class DesktopView extends View {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final DateTimeFormatter clockFmt = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.CHINA);
-    private final Path cursorPath = new Path();
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -138,11 +164,55 @@ public final class DesktopView extends View {
         kb.compute(w, h, topBarH);
         wins.resize(w, h, topBarH);
         computeChrome();
-        if (!cursorInit) {
-            cursorX = w * 0.62f;
-            cursorY = h * 0.52f;
-            cursorInit = true;
+        if (!iconPosInit) {
+            for (int i = 0; i < 2; i++) {
+                iconX[i] = deskIconX;
+                iconY[i] = deskIconY + i * deskIconStep;
+            }
+            iconPosInit = true;
+            loadIconPositions();
         }
+        for (int i = 0; i < 2; i++) clampIcon(i, iconX[i], iconY[i]);
+    }
+
+    // ---------------- 桌面图标位置（可拖动 + 持久化） ----------------
+
+    private void loadIconPositions() {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences("auraasl_desktop", 0);
+            if (sp != null && sp.getBoolean("icons_moved", false)) {
+                for (int i = 0; i < 2; i++) {
+                    iconX[i] = sp.getFloat("icon_x" + i, iconX[i]);
+                    iconY[i] = sp.getFloat("icon_y" + i, iconY[i]);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void saveIconPositions() {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences("auraasl_desktop", 0);
+            if (sp == null) return;
+            SharedPreferences.Editor ed = sp.edit();
+            ed.putBoolean("icons_moved", true);
+            for (int i = 0; i < 2; i++) {
+                ed.putFloat("icon_x" + i, iconX[i]);
+                ed.putFloat("icon_y" + i, iconY[i]);
+            }
+            ed.apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void clampIcon(int i, float cx, float cy) {
+        if (i < 0 || i >= 2) return;
+        float minX = dockX + dockW + 30f * d;
+        float maxX = Math.max(minX, W - 30f * d);
+        float minY = topBarH + 38f * d;
+        float maxY = Math.max(minY, H - 42f * d);
+        iconX[i] = Ui.clamp(cx, minX, maxX);
+        iconY[i] = Ui.clamp(cy, minY, maxY);
     }
 
     private void computeChrome() {
@@ -250,8 +320,8 @@ public final class DesktopView extends View {
 
     private int deskIconAt(float x, float y) {
         for (int i = 0; i < 2; i++) {
-            float cy = deskIconY + i * deskIconStep;
-            if (x >= deskIconX - 36f * d && x <= deskIconX + 36f * d
+            float cx = iconX[i], cy = iconY[i];
+            if (x >= cx - 36f * d && x <= cx + 36f * d
                     && y >= cy - 36f * d && y <= cy + 44f * d) return i;
         }
         return -1;
@@ -270,7 +340,7 @@ public final class DesktopView extends View {
         return -1;
     }
 
-    // ---------------- 触摸：鼠标 + 双指键盘 ----------------
+    // ---------------- 触摸：直接点按 + 长按拖图标 + 双指滚轮 + 分体键盘 ----------------
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
@@ -285,35 +355,66 @@ public final class DesktopView extends View {
                     kbPtrs.put(id, true);
                     return true;
                 }
+                if (scrollMode) return true;
                 if (activePtr == -1) {
                     activePtr = id;
-                    cursorX = x;
-                    cursorY = y;
                     downX = lastX = x;
                     downY = lastY = y;
                     moved = false;
                     dragging = false;
+                    iconDragging = false;
+                    iconDragIdx = -1;
                     beginGesture(x, y);
+                    if (gType == G_DESK_ICON) {
+                        removeCallbacks(longPressTask);
+                        postDelayed(longPressTask, LONG_PRESS_MS);
+                    }
+                } else {
+                    // 第二根手指落下：进入双指滚轮（鼠标滚轮）
+                    enterScrollMode(id, y);
                 }
                 return true;
             }
 
             case MotionEvent.ACTION_MOVE: {
+                if (scrollMode) {
+                    float y1 = Float.NaN, y2 = Float.NaN;
+                    for (int i = 0; i < e.getPointerCount(); i++) {
+                        int id = e.getPointerId(i);
+                        if (id == scrollPtr1) y1 = e.getY(i);
+                        else if (id == scrollPtr2) y2 = e.getY(i);
+                    }
+                    if (!Float.isNaN(y1) && !Float.isNaN(y2)) {
+                        float avg = (y1 + y2) / 2f;
+                        float dy = avg - scrollLastAvgY;
+                        scrollLastAvgY = avg;
+                        if (dy != 0f) wins.scroll(dy);
+                        invalidate();
+                    }
+                    return true;
+                }
                 for (int i = 0; i < e.getPointerCount(); i++) {
                     int id = e.getPointerId(i);
                     float x = e.getX(i), y = e.getY(i);
                     if (kbPtrs.get(id)) {
                         if (kb.isOpen()) kb.pointerMove(id, x, y);
                     } else if (id == activePtr) {
-                        cursorX = x;
-                        cursorY = y;
                         float dx = x - lastX, dy = y - lastY;
+                        if (iconDragging && iconDragIdx >= 0) {
+                            // 长按后图标跟手移动（限制在 Dock 右侧的桌面区域内）
+                            clampIcon(iconDragIdx, x + iconGrabDX, y + iconGrabDY);
+                            lastX = x;
+                            lastY = y;
+                            continue;
+                        }
                         if (!moved) {
                             float total = (float) Math.hypot(x - downX, y - downY);
-                            if (total > 9f * d) moved = true;
+                            if (total > 9f * d) {
+                                moved = true;
+                                removeCallbacks(longPressTask);
+                            }
                         }
                         if (moved) continueGesture(dx, dy);
-                        hoverDock = dockIndexAt(x, y);
                         lastX = x;
                         lastY = y;
                     }
@@ -332,24 +433,53 @@ public final class DesktopView extends View {
                     if (kb.isOpen()) kb.pointerUp(id);
                     return true;
                 }
+                if (scrollMode && (id == scrollPtr1 || id == scrollPtr2)) {
+                    scrollMode = false;
+                    scrollPtr1 = scrollPtr2 = -1;
+                    if (id == activePtr) {
+                        activePtr = -1;
+                        gType = G_NONE;
+                    } else {
+                        // 剩下的手指继续按住，但本轮手势已经变成滚动，不再触发点击
+                        moved = true;
+                        gType = G_NONE;
+                        gWin = null;
+                    }
+                    invalidate();
+                    return true;
+                }
                 if (id == activePtr) {
-                    if (!moved) endGesture(x, y);
+                    removeCallbacks(longPressTask);
+                    if (iconDragging) {
+                        int di = iconDragIdx;
+                        iconDragging = false;
+                        iconDragIdx = -1;
+                        if (di >= 0) {
+                            clampIcon(di, Math.round(iconX[di]), Math.round(iconY[di]));
+                        }
+                        saveIconPositions();
+                    } else if (!moved) {
+                        endGesture(x, y);
+                    }
                     activePtr = -1;
                     dragging = false;
                     gType = G_NONE;
                     gWin = null;
-                    // 轻点后不显示 Dock 悬停提示（滑过才显示），避免提示一直挂着挡住桌面
-                    if (dockIndexAt(x, y) < 0) hoverDock = -1;
                     invalidate();
                 }
                 return true;
             }
 
             case MotionEvent.ACTION_CANCEL: {
+                removeCallbacks(longPressTask);
                 kbPtrs.clear();
                 kb.cancelPointers();
                 activePtr = -1;
+                scrollMode = false;
+                scrollPtr1 = scrollPtr2 = -1;
                 dragging = false;
+                iconDragging = false;
+                iconDragIdx = -1;
                 gType = G_NONE;
                 gWin = null;
                 invalidate();
@@ -359,11 +489,28 @@ public final class DesktopView extends View {
         return true;
     }
 
+    private void enterScrollMode(int secondId, float secondY) {
+        removeCallbacks(longPressTask);
+        if (iconDragging) {
+            saveIconPositions();
+            iconDragging = false;
+            iconDragIdx = -1;
+        }
+        dragging = false;
+        moved = true;
+        gType = G_NONE;
+        gWin = null;
+        scrollMode = true;
+        scrollPtr1 = activePtr;
+        scrollPtr2 = secondId;
+        scrollLastAvgY = (lastY + secondY) / 2f;
+        invalidate();
+    }
+
     private void beginGesture(float x, float y) {
         gType = G_NONE;
         gIndex = -1;
         gWin = null;
-        hoverDock = -1;
 
         if (overviewOpen) {
             int oi = overviewIconAt(x, y);
@@ -464,7 +611,6 @@ public final class DesktopView extends View {
         kb.toggle();
         if (kb.isOpen()) wins.fitAboveKeyboard();
         else wins.restoreFitted();
-        hoverDock = -1;
         invalidate();
     }
 
@@ -514,7 +660,6 @@ public final class DesktopView extends View {
         if (overviewOpen) drawOverview(c);
         kb.draw(c);
         drawHint(c);
-        drawCursor(c);
     }
 
     private void drawTopBar(Canvas c) {
@@ -601,33 +746,31 @@ public final class DesktopView extends View {
             }
         }
 
-        // 悬停提示
-        if (hoverDock >= 0 && hoverDock < DOCK_COUNT && activePtr == -1 && !overviewOpen) {
-            String name = hoverDock < DOCK_APPS ? DeskWindows.NAMES[hoverDock] : "显示应用程序";
-            u.setText(u.t, 12f * d, 0xFFFFFFFF, true);
-            float tw = u.t.measureText(name);
-            float cy = dockY + 6f * d + hoverDock * dockPitch + dockPitch / 2f;
-            float l = dockX + dockW + 10f * d;
-            u.fillRound(c, l, cy - 13f * d, l + tw + 20f * d, cy + 13f * d, 8f * d, 0xE61C1C22);
-            u.textC(c, name, l + (tw + 20f * d) / 2f, cy, u.t);
-        }
     }
 
     private void drawDesktopIcons(Canvas c) {
         Ui u = ui;
         for (int i = 0; i < 2; i++) {
-            float cy = deskIconY + i * deskIconStep;
+            float cx = iconX[i], cy = iconY[i];
             boolean pressed = activePtr != -1 && !moved && gType == G_DESK_ICON && gIndex == i;
-            if (pressed) {
-                u.fillRound(c, deskIconX - 36f * d, cy - 34f * d, deskIconX + 36f * d, cy + 44f * d,
-                        10f * d, 0x33FFFFFF);
+            boolean drag = iconDragging && iconDragIdx == i;
+            if (pressed || drag) {
+                u.fillRound(c, cx - 36f * d, cy - 34f * d, cx + 36f * d, cy + 44f * d,
+                        10f * d, drag ? 0x59FFFFFF : 0x33FFFFFF);
             }
-            if (i == 0) Icons.home(c, u, deskIconX, cy, deskIconSize * 0.86f);
-            else Icons.trash(c, u, deskIconX, cy, deskIconSize * 0.86f);
+            if (drag) {
+                // 长按拿起后的浮起阴影
+                u.f.setStyle(Paint.Style.FILL);
+                u.f.setColor(0x4D000000);
+                c.drawCircle(cx, cy + 5f * d, 27f * d, u.f);
+            }
+            float isz = deskIconSize * 0.86f * (drag ? 1.10f : 1f);
+            if (i == 0) Icons.home(c, u, cx, cy, isz);
+            else Icons.trash(c, u, cx, cy, isz);
 
             u.setText(u.t, 11.5f * d, 0xFFFFFFFF, false);
             u.t.setShadowLayer(3f * d, 0, 1f * d, 0xBB000000);
-            u.textC(c, i == 0 ? "主目录" : "回收站", deskIconX, cy + 35f * d, u.t);
+            u.textC(c, i == 0 ? "主目录" : "回收站", cx, cy + 35f * d, u.t);
             u.t.clearShadowLayer();
         }
     }
@@ -684,29 +827,5 @@ public final class DesktopView extends View {
         float cy = kb.isOpen() ? topBarH + 32f * d : H - 46f * d;
         u.fillRound(c, cx - pw / 2f, cy - ph / 2f, cx + pw / 2f, cy + ph / 2f, ph / 2f, 0xE61E1E22);
         u.textC(c, hintText, cx, cy, u.t);
-    }
-
-    private void drawCursor(Canvas c) {
-        if (!cursorInit) return;
-        float s = 20f * d;
-        float x = cursorX, y = cursorY;
-        Path p = cursorPath;
-        p.reset();
-        p.moveTo(x, y);
-        p.lineTo(x, y + s);
-        p.lineTo(x + s * 0.27f, y + s * 0.77f);
-        p.lineTo(x + s * 0.45f, y + s * 1.12f);
-        p.lineTo(x + s * 0.62f, y + s * 1.04f);
-        p.lineTo(x + s * 0.44f, y + s * 0.70f);
-        p.lineTo(x + s * 0.74f, y + s * 0.70f);
-        p.close();
-
-        ui.f.setStyle(Paint.Style.FILL);
-        ui.f.setColor(0xFF151517);
-        c.drawPath(p, ui.f);
-        ui.s.setStyle(Paint.Style.STROKE);
-        ui.s.setStrokeWidth(1.5f * d);
-        ui.s.setColor(0xFFFFFFFF);
-        c.drawPath(p, ui.s);
     }
 }

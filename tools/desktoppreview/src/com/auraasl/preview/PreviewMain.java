@@ -45,6 +45,36 @@ public final class PreviewMain {
         v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_UP, x1, y1));
     }
 
+    static void longPressDrag(DesktopView v, float x0, float y0, float x1, float y1) throws Exception {
+        v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_DOWN, x0, y0));
+        Thread.sleep(480);
+        v.shimRunPending(); // 触发长按回调：图标拿起
+        int steps = 12;
+        for (int i = 1; i <= steps; i++) {
+            float t = i / (float) steps;
+            v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+        }
+        v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_UP, x1, y1));
+    }
+
+    /** 双指上下滑：x1/x2 两根手指的横向位置，yStart -> yEnd 平均纵向位移 */
+    static void twoFingerScroll(DesktopView v, float x1, float x2, float yStart, float yEnd) {
+        int[] ids = {0, 1};
+        float[] xs = {x1, x2};
+        float[] ys = {yStart, yStart};
+        v.onTouchEvent(MotionEvent.obtainMulti(MotionEvent.ACTION_DOWN, 0, ids, xs, ys));
+        v.onTouchEvent(MotionEvent.obtainMulti(MotionEvent.ACTION_POINTER_DOWN, 1, ids, xs, ys));
+        int steps = 12;
+        for (int i = 1; i <= steps; i++) {
+            float y = yStart + (yEnd - yStart) * i / steps;
+            float[] yy = {y, y};
+            v.onTouchEvent(MotionEvent.obtainMulti(MotionEvent.ACTION_MOVE, 0, ids, xs, yy));
+        }
+        float[] yy = {yEnd, yEnd};
+        v.onTouchEvent(MotionEvent.obtainMulti(MotionEvent.ACTION_POINTER_UP, 1, ids, xs, yy));
+        v.onTouchEvent(MotionEvent.obtainMulti(MotionEvent.ACTION_UP, 0, new int[]{0}, new float[]{x1}, new float[]{yEnd}));
+    }
+
     static KeyboardLayout.Key keyFor(KeyboardLayout kl, char ch) {
         for (KeyboardLayout.Key k : kl.keys) {
             if (k.action == KeyboardLayout.ACT_CHAR && k.ch == ch) return k;
@@ -132,6 +162,27 @@ public final class PreviewMain {
         v2.shimResize(W, H);
         tap(v2, btnCx, btnCy);
         render(v2, W, H, new File(dir, "11-2340x1080-kb.png"));
+
+        // ---------- 新交互：长按拖动桌面图标 ----------
+        setupGeometry(3f, 2400, 1080);
+        DesktopView v3 = new DesktopView(new Context(d));
+        v3.shimResize(W, H);
+        float iconCx = 10f * d + 56f * d + 36f * d;
+        float iconCy = topBarH + 28f * d;
+        longPressDrag(v3, iconCx, iconCy, iconCx + 360f, iconCy + 300f);
+        render(v3, W, H, new File(dir, "12-icon-dragged.png"));
+
+        // ---------- 新交互：双指滚轮（终端历史） ----------
+        DesktopView v4 = new DesktopView(new Context(d));
+        v4.shimResize(W, H);
+        tap(v4, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
+        tap(v4, btnCx, btnCy);                                        // 分体键盘
+        type(v4, kl, "help\n");
+        type(v4, kl, "help\n");
+        tap(v4, btnCx, btnCy);                                        // 收起键盘
+        render(v4, W, H, new File(dir, "13-terminal-filled.png"));
+        twoFingerScroll(v4, W / 2f - 70f, W / 2f + 70f, 500f, 740f);
+        render(v4, W, H, new File(dir, "14-terminal-scrolled.png"));
 
         System.out.println("preview done");
     }
