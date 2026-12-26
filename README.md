@@ -15,23 +15,26 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
+- **图形桌面（1.34 图形化第一步）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到鼠标模式
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载两个 APK：
+从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.33；桌面是独立应用 1.0，可单独安装）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
 | `auraasl-core-1.33.apk` | AuraASL 核心 | `com.auraasl.core` |
 | `auraasl-shell-1.33.apk` | AuraASL 终端 | `com.auraasl.shell` |
+| `auraasl-desktop-1.0.apk` | AuraASL 桌面（图形化第一步） | `com.AuraASL.desktop` |
 
 两个 APK 使用同一签名，必须同时安装；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
 adb install -r auraasl-core-1.33.apk
 adb install -r auraasl-shell-1.33.apk
+adb install -r auraasl-desktop-1.0.apk   # 可选：图形桌面
 ```
 
 ### 三步开始
@@ -40,6 +43,19 @@ adb install -r auraasl-shell-1.33.apk
    默认从清华镜像下载 `ubuntu-base-24.04.5-base-arm64.tar.gz`，失败自动切换中科大 / 官方源；也可以点「从本地 tar.gz 导入」使用自己准备的 Ubuntu base rootfs。
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
+
+### AuraASL 桌面 1.0（图形化第一步）
+
+打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面，独立运行、不依赖核心：
+
+- **鼠标模式**：单指在屏幕上移动 = 移动鼠标光标；轻点 = 左键单击（点 Dock 开应用、点桌面图标、拖窗口标题栏移动、点窗口 × 关闭）。
+- **右上角「键盘」按钮**：按下后左右两侧滑出两块**半透明分体键盘**（左：Esc/Tab/Ctrl、QWERT、ASDFG、Shift+ZXCVB、空格；右：Del + 方向键、YUIOP、HJKL;、NM,./、退格 + 回车），左右手可同时按；按钮变橙色「收起」，再点一次收起回到鼠标桌面。
+- **键盘展开时自动让位**：当前窗口会自动顶到键盘上方的可见条带里，收起后恢复原来位置和大小，边打字边能看到输出。
+- **内置应用**（左侧 Dock）：文件（目录网格）、终端（演示）、文本编辑器（可输入）、设置、关于；点「活动」或 Dock 最下面的九宫格进入应用概览。
+- **内置终端是演示实现**（尚未接入核心 PTY）：`help` `ls` `pwd` `cd` `whoami` `uname` `date` `echo` `cat README.txt` `clear` `about`；`↑`/`↓` 翻历史，`Ctrl+C` 取消当前行、`Ctrl+L` 清屏；支持 `Shift` / `Ctrl` 锁存。
+- **返回键逐层退出**：概览 → 键盘 → 最上层窗口 → 退出桌面。
+
+`dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器等。
 
 ### 手机共享文件夹
 
@@ -118,7 +134,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 ./build.sh release    # release 构建（沿用同一 debug key 签名，便于自签安装）
 ```
 
-构建脚本会先运行 host 侧检查，再产出 `dist/auraasl-core.apk` 和 `dist/auraasl-shell.apk`：
+构建脚本会先运行 host 侧检查，再产出 `dist/auraasl-core.apk`、`dist/auraasl-shell.apk` 和 `dist/auraasl-desktop.apk`：
 
 - `core/src/test/test_path.c`：路径翻译单元测试（绝对/相对路径、`..` 钳制、`/proc` `/sys` `/dev` 穿透、共享目录映射、反翻译）
 - `core/src/test/test_audit.c`：`NETLINK_AUDIT` 假 EAFNOSUPPORT 约定
@@ -130,6 +146,8 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `core/src/test/test_elf.c`：exec 计划构建测试（一次 open 探测、字符串池一次写入、脚本嵌套 ld.so、超长 argv 回退）
 - `core/src/test/bench_layers.c`：分层基准（读串、线程状态查找、exec argv 批量读写，仅打印）
 - `tools/termtest/.../SnapshotTest.java`：终端快照与回滚定位（纯 JVM）
+- `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲、迷你终端（纯 JVM）
+- `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层直接驱动真实的 `DesktopView`，逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out`，没有真机也能核对界面
 - `tools/check_syscalls.py`：用 NDK 头文件核对翻译表，防止系统调用号冲突
 
 也可以直接用 Android Studio 打开仓库根目录（Gradle 8.9 + AGP 8.5.2）。
@@ -211,8 +229,19 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-tools/                                 构建辅助（静态探针、系统调用表检查、终端测试）
-dist/                                  构建产物与发布包
+desktop/                               AuraASL 桌面 APK（1.34 图形化第一步）
+  src/main/java/com/AuraASL/desktop/
+    DesktopActivity.java               横屏全屏沉浸入口 + 返回键逐层退出
+    DesktopView.java                   桌面总装：顶栏 / Dock / 桌面图标 / 概览 / 光标 / 多点触控 / 键盘联动
+    DeskWindows.java                   窗口管理与内置应用（文件 / 终端演示 / 文本编辑器 / 设置 / 关于）
+    SplitKeyboard.java                 半透明分体键盘：双指同按、Shift/Ctrl 锁存、滑入滑出动画
+    KeyboardLayout.java                键盘几何与命中（纯 Java，可单测）
+    MiniShell.java / TextBuffer.java   内置终端命令与文本缓冲（纯 Java，可单测）
+    Wallpaper.java / Icons.java / Ui.java  壁纸渲染、手绘图标、绘制基础
+  src/test/java/.../DesktopCoreTest.java  桌面纯逻辑单测
+
+tools/                                 构建辅助（静态探针、系统调用表检查、终端测试、desktop 预览截图）
+dist/                                  构建产物与发布包（dist/desktop-preview/ 为桌面效果图）
 CHANGELOG.md                           版本更新日志
 ```
 

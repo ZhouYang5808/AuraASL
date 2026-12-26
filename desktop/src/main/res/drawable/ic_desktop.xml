@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 茄子紫底 -->
+    <path android:fillColor="#FF35102A" android:pathData="M0,0h108v108h-108z" />
+    <!-- 右下橙色光晕（用半透明圆层叠） -->
+    <path android:fillColor="#33E95420" android:pathData="M108,108m-62,0a62,62 0,1 0,124 0a62,62 0,1 0,-124 0" />
+    <path android:fillColor="#55E95420" android:pathData="M108,108m-40,0a40,40 0,1 0,80 0a40,40 0,1 0,-80 0" />
+    <!-- 顶栏 -->
+    <path android:fillColor="#CC0E0E12" android:pathData="M0,0h108v16h-108z" />
+    <!-- 左侧 Dock -->
+    <path android:fillColor="#CC1C1A22" android:pathData="M10,24h16v62h-16z" />
+    <path android:fillColor="#FFE95420" android:pathData="M15,30h6v6h-6z" />
+    <path android:fillColor="#FFFBFAF7" android:pathData="M15,42h6v6h-6z" />
+    <path android:fillColor="#FFD8DADD" android:pathData="M15,54h6v6h-6z" />
+    <!-- 桌面上的 Ubuntu 圆环 -->
+    <path android:fillColor="#FFE95420" android:pathData="M64,52m-20,0a20,20 0,1 0,40 0a20,20 0,1 0,-40 0" />
+    <path android:fillColor="#FF35102A" android:pathData="M64,52m-9,0a9,9 0,1 0,18 0a9,9 0,1 0,-18 0" />
+</vector>

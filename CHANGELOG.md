@@ -2,12 +2,33 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：**1.33**（versionCode 33，构建串 `AuraASL/1.33 (built Dec 26 2026 23:01:20)`）
+- 最新版本：核心 / 终端 **1.33**（versionCode 33）；新增图形桌面 **AuraASL 桌面 1.0**（包名 `com.AuraASL.desktop`，1.34 图形化第一步，versionCode 1）
+- 核心 / 终端构建串：`AuraASL/1.33 (built Dec 26 2026 23:01:20)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.34 — 2026-12-26（图形化 · 第一步：AuraASL 桌面 1.0）
+
+**新增独立应用 `AuraASL 桌面`（包名 `com.AuraASL.desktop`）：手机横屏的仿 Ubuntu 24.04 GNOME 图形桌面，含鼠标模式与左右半透明分体键盘。**
+
+- **桌面壳（纯 Canvas 自绘，零 UI 三方库，约 80 KB）**：
+  - 横屏锁定 + 沉浸全屏（隐藏状态栏 / 导航栏），`sensorLandscape` 支持正反横屏。
+  - 仿 Ubuntu：茄子紫渐变壁纸（右下橙色光晕 + 同心圆环）、顶栏（活动 / 居中日期时间 / Wi-Fi、音量、电量百分比 + 实际电量 / 右上角「键盘」按钮）、左侧 Dock（文件、终端、文本编辑器、设置、关于 + 显示应用程序九宫格，运行中应用带橙色指示点与悬停提示）、桌面图标（主目录、回收站）。
+  - 「活动」或九宫格进入应用概览：暗色遮罩 + 搜索框 + 5 个应用大图标。
+- **触控鼠标**：单指移动 = 移动手绘光标；轻点 = 左键（点 Dock / 桌面图标 / 窗口按钮 / 文件网格 / 设置开关）；拖动窗口标题栏移动窗口（带边界约束）；点击置顶、× 关闭；文本控件里的光标为橙色块状。
+- **右上角「键盘」按钮 + 半透明分体键盘**：
+  - 按下后左右两块半透明玻璃面板从屏幕两侧滑出（`ValueAnimator` 减速动画），按钮变橙色「收起」；再按一次收起回到鼠标桌面。
+  - 共 42 键：左半 Esc/Tab/Ctrl、QWERT、ASDFG、Shift + ZXCVB、空格；右半 Del + 方向键、YUIOP、HJKL;、NM,./、退格 + 回车；支持双指同时按（每指独立跟踪，滑出键帽即取消）、Shift / Ctrl 点按锁存、按下橙色高亮。
+  - 键盘展开时当前文本窗口自动顶到键盘上方的可见条带（避让左侧 Dock，终端/编辑器切紧凑排版），收起后还原原来位置大小。
+- **内置应用**：文件（7 项目录网格可选）、终端（演示，未接核心 PTY：`help/ls/pwd/cd/whoami/uname/date/echo/cat/clear/about`、↑↓ 历史、Ctrl+C/L）、文本编辑器（光标插入/退格/Del/左右移动、软折行、自动滚到光标）、设置（分体键盘拨动开关）、关于。
+- **返回键逐层退出**：概览 → 键盘 → 顶层窗口 → 退出。
+- **测试与工具**：
+  - `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`（纯 JVM）：4 种分辨率下分体键盘几何（不重叠/在面板内/缝隙不命中/左右对称）、字符映射、文本缓冲、迷你终端，已接入 `build.sh`。
+  - `tools/desktoppreview/`：宿主端“截图机”，用最小 Android Canvas 兼容层直接运行真实 `DesktopView`，逐状态输出 PNG（`dist/desktop-preview/`），无真机也能核对界面。
+  - `build.sh` 现在同时构建三个 APK：`auraasl-core.apk`、`auraasl-shell.apk`、`auraasl-desktop.apk`。
 
 ## 1.33 — 2026-12-26
 

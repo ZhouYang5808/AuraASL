@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 一键构建两个 APK。
+# 一键构建三个 APK（核心 / 终端 / 桌面）。
 #   ./build.sh            构建 debug 版（默认）
 #   ./build.sh release    构建 release 版（用同一个 debug key 签名，方便自签安装）
 #
@@ -136,6 +136,25 @@ if command -v javac >/dev/null 2>&1; then
   javac -d /tmp/auraasl_termtest -sourcepath shell/src/main/java \
         tools/termtest/com/auraasl/shell/SnapshotTest.java
   java -cp /tmp/auraasl_termtest com.auraasl.shell.SnapshotTest
+
+  # 桌面（1.34 图形化第一步）：分体键盘几何 / 文本缓冲 / 迷你终端，纯逻辑单测
+  rm -rf /tmp/auraasl_desktoptest && mkdir -p /tmp/auraasl_desktoptest
+  javac -encoding UTF-8 -d /tmp/auraasl_desktoptest -sourcepath desktop/src/main/java \
+        desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java
+  java -cp /tmp/auraasl_desktoptest com.AuraASL.desktop.DesktopCoreTest
+
+  # 宿主端“截图机”：用最小 Android Canvas 兼容层直接跑真实 DesktopView，
+  # 输出桌面 / 终端 / 分体键盘等状态图，核对布局（没有真机也能看效果）
+  rm -rf /tmp/auraasl_deskprev && mkdir -p /tmp/auraasl_deskprev/classes /tmp/auraasl_deskprev/out
+  DSRC="tools/desktoppreview/src"
+  DMAIN="desktop/src/main/java/com/AuraASL/desktop"
+  javac -encoding UTF-8 -nowarn -d /tmp/auraasl_deskprev/classes -sourcepath "$DSRC:$DMAIN" \
+        "$DSRC/com/auraasl/preview/PreviewMain.java" \
+        "$DMAIN/KeyboardLayout.java" "$DMAIN/TextBuffer.java" "$DMAIN/MiniShell.java" \
+        "$DMAIN/Ui.java" "$DMAIN/Icons.java" "$DMAIN/Wallpaper.java" \
+        "$DMAIN/SplitKeyboard.java" "$DMAIN/DeskWindows.java" "$DMAIN/DesktopView.java"
+  java -Djava.awt.headless=true -cp /tmp/auraasl_deskprev/classes \
+        com.auraasl.preview.PreviewMain /tmp/auraasl_deskprev/out | tail -n 1
 fi
 
 # ---------------- syscall 翻译表体检 ----------------
@@ -192,23 +211,27 @@ echo "==> 构建 $VARIANT"
 # 手机上装的是不是刚构建的这一版（增量编译不会重编没改动的文件）
 touch core/src/main/cpp/jni.c core/src/main/cpp/super.c
 if [ "$VARIANT" = "release" ]; then
-  "$GRADLE" --no-daemon :core:assembleRelease :shell:assembleRelease
+  "$GRADLE" --no-daemon :core:assembleRelease :shell:assembleRelease :desktop:assembleRelease
   OUT_CORE=core/build/outputs/apk/release/core-release.apk
   OUT_SHELL=shell/build/outputs/apk/release/shell-release.apk
+  OUT_DESKTOP=desktop/build/outputs/apk/release/desktop-release.apk
 else
-  "$GRADLE" --no-daemon :core:assembleDebug :shell:assembleDebug
+  "$GRADLE" --no-daemon :core:assembleDebug :shell:assembleDebug :desktop:assembleDebug
   OUT_CORE=core/build/outputs/apk/debug/core-debug.apk
   OUT_SHELL=shell/build/outputs/apk/debug/shell-debug.apk
+  OUT_DESKTOP=desktop/build/outputs/apk/debug/desktop-debug.apk
 fi
 
 mkdir -p dist
 cp "$OUT_CORE"  dist/auraasl-core.apk
 cp "$OUT_SHELL" dist/auraasl-shell.apk
+cp "$OUT_DESKTOP" dist/auraasl-desktop.apk
 
 echo
 echo "完成："
 ls -lh dist/*.apk
 echo
-echo "安装顺序（两个包必须同签名，release 版沿用 debug key）："
+echo "安装顺序（包必须同签名，release 版沿用 debug key）："
 echo "  adb install -r dist/auraasl-core.apk"
 echo "  adb install -r dist/auraasl-shell.apk"
+echo "  adb install -r dist/auraasl-desktop.apk"

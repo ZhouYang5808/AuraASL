@@ -1,0 +1,54 @@
+package com.AuraASL.desktop;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowManager;
+
+/**
+ * AuraASL 桌面入口：横屏、全屏沉浸（隐藏状态栏与导航栏，划入会临时出现并自动隐藏）。
+ * 所有界面都在 DesktopView 里用 Canvas 自绘，没有引入任何 UI 依赖库。
+ */
+public class DesktopActivity extends Activity {
+    private DesktopView view;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        view = new DesktopView(this);
+        setContentView(view);
+        applyImmersive();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersive();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyImmersive();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyImmersive() {
+        View decor = getWindow().getDecorView();
+        decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 返回键逐层退出：概览 → 键盘 → 最上层窗口 → 才退出桌面
+        if (view != null && view.handleBack()) return;
+        super.onBackPressed();
+    }
+}
