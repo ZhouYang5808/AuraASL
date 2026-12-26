@@ -77,6 +77,8 @@ int setregs(pid_t tid, const struct wsl1_regs *r);
 int  wmem_read(pid_t tid, uintptr_t addr, void *buf, size_t len);
 int  wmem_write(pid_t tid, uintptr_t addr, const void *buf, size_t len);
 int  wmem_readstr(pid_t tid, uintptr_t addr, char *out, size_t cap);
+/* 批量读指针数组（exec 的 argv）：一条 readv 读一段，返回个数（遇 NULL 停） */
+int  wmem_read_ptrs(pid_t tid, uintptr_t addr, uintptr_t *out, int max);
 
 /*
  * 把字符串/指针数组临时放到 tracee 的栈上（sp 下方未使用的区域）。

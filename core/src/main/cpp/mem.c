@@ -166,6 +166,62 @@ int wmem_readstr(pid_t tid, uintptr_t addr, char *out, size_t cap)
     return 0;
 }
 
+/*
+ * 批量读指针数组（exec 的 argv）：一条 process_vm_readv 读一整段，
+ * 代替"每个指针一次系统调用"。
+ *
+ * handle_exec 以前对每个 argv 指针各调一次 wmem_read —— 一个 20 个参数
+ * 的命令就是 20 次 process_vm_readv 外加 20 次 syscall 进出。命令行越长
+ * 越贵，而 dpkg/apt 的维护脚本命令行普遍不短。
+ *
+ * 返回读到的指针个数（遇到 NULL 即停，不含结尾 NULL）；首读失败会退回
+ * 单指针读取，保证 SELinux 拦 process_vm_readv 的环境仍可用。
+ */
+int wmem_read_ptrs(pid_t tid, uintptr_t addr, uintptr_t *out, int max)
+{
+    int got = 0;
+
+    if (!addr || max <= 0) return 0;
+
+    while (got < max) {
+        size_t room = (size_t)(max - got) * sizeof(uintptr_t);
+        size_t to_page = 4096 - (size_t)(addr & 4095);
+        size_t want = room < 2048 ? room : 2048;
+        ssize_t n;
+
+        if (want > to_page) {
+            if (to_page >= sizeof(uintptr_t)) want = to_page;
+            else want = sizeof(uintptr_t);
+        }
+
+        n = vm_read(tid, addr, out + got, want);
+        if (n <= 0) {
+            if (got == 0) {
+                uintptr_t p = 0;
+                if (wmem_read(tid, addr, &p, sizeof(p)) || !p) return 0;
+                out[0] = p;
+                return 1;
+            }
+            break;
+        }
+
+        int cnt = (int)((size_t)n / sizeof(uintptr_t));
+        if (cnt <= 0) break;
+        if (cnt > max - got) cnt = max - got;
+
+        for (int i = 0; i < cnt; i++) {
+            if (out[got] == 0) return got;
+            got++;
+        }
+        addr += (size_t)cnt * sizeof(uintptr_t);
+        if (got >= max) break;
+
+        /* 短读且不在指针边界：说明这一段到映射尽头了 */
+        if ((size_t)n < want || (size_t)n % sizeof(uintptr_t)) break;
+    }
+    return got;
+}
+
 pid_t wsl1_tgid(pid_t tid)
 {
     static struct { pid_t tid, tgid; } cache[256];

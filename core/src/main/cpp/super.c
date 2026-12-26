@@ -48,6 +48,7 @@
 #include <asm/unistd.h>
 #include "wsl1.h"
 #include "log.h"
+#include "seccomp_filter.h"
 
 #ifndef __NR_faccessat2
 #define __NR_faccessat2 439
@@ -554,17 +555,20 @@ static void handle_exec(pid_t tid, struct wsl1_regs *r, int idx)
 
     wpath_translate_at(tid, dfd, in, out, sizeof(out));
 
-    /* 读 tracee 的 argv（用于拼新的 argv） */
+    /* 读 tracee 的 argv（用于拼新的 argv）：指针数组一次批量读回 */
     uintptr_t avp = r->regs[idx + 1];
-    for (int i = 0; i < 255 && avp; i++) {
-        uintptr_t p = 0;
-        if (wmem_read(tid, avp + i * sizeof(uintptr_t), &p, sizeof(p))) break;
-        if (!p) break;
-        char buf[WSL1_MAXPATH];
-        if (wmem_readstr(tid, p, buf, sizeof(buf))) break;
-        argv[ac] = strdup(buf);
-        if (!argv[ac]) break;
-        ac++;
+    if (avp) {
+        uintptr_t ptrs[256];
+        int np = wmem_read_ptrs(tid, avp, ptrs, 255);
+
+        for (int i = 0; i < np; i++) {
+            char buf[WSL1_MAXPATH];
+            if (!ptrs[i]) break;
+            if (wmem_readstr(tid, ptrs[i], buf, sizeof(buf))) break;
+            argv[ac] = strdup(buf);
+            if (!argv[ac]) break;
+            ac++;
+        }
     }
     argv[ac] = NULL;
 
@@ -1503,32 +1507,47 @@ int wsl1_seccomp_ok(void)
 }
 
 /*
- * 只对 g_spec 里列出的 syscall 返回 SECCOMP_RET_TRACE，其余 ALLOW。
- * 这样 read/write/mmap/brk/futex 这些高频调用完全不产生停点，
- * apt/dpkg 的速度才接近原生（否则每 syscall 停两次）。
+ * 过滤器由 seccomp_filter.c 生成：二分查找（不再逐条线性比较）+
+ * 能在内核里直接给出结果的调用不再进 ptrace。
+ *
+ * 这里只负责把翻译表翻译成 wsf_entry：
+ *   - K_FAKE0：mount/chroot/setuid/chown 家族 —— 语义就是"丢弃这次调用、
+ *     返回 0"，直接用 SECCOMP_RET_ERRNO|0 让内核返回 0，零停点。
+ *     （dpkg 每解包一个文件就 fchownat 一次，以前每次 入口+出口 两个停点。）
+ *   - K_GETUID：fake_root 打开时 getuid/geteuid/getgid/getegid 返回 0，
+ *     同样可以内核直接返回；fake_root 关闭时照旧 TRACE。
+ *   - 其余一律 SECCOMP_RET_TRACE，交给监管线程翻译。
  */
 int wsl1_install_seccomp(void)
 {
     struct sock_filter f[512];
+    struct wsf_entry ents[WSL1_SECCOMP_MAX_ENTRIES];
     struct sock_fprog prog;
-    int k = 0, n = 0;
+    int n = 0, k;
 
-    f[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
-                                          (uint32_t)offsetof(struct seccomp_data, arch));
-    f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
-                                          (uint32_t)AUDIT_ARCH_AARCH64, 1, 0);
-    f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
-    f[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
-                                          (uint32_t)offsetof(struct seccomp_data, nr));
+    /*
+     * g_by_nr 是 spec_init() 建的表（已经在监管线程里初始化过），按它取
+     * 条目自然就去掉了重复号（保留先登记的那条，与热路径查表一致）。
+     */
+    for (int i = 0; g_spec[i].kind != K_NONE && n < WSL1_SECCOMP_MAX_ENTRIES; i++) {
+        long nr = g_spec[i].nr;
+        if (nr <= 0 || nr >= SPEC_MAX) continue;
+        if (g_by_nr[nr] != &g_spec[i]) continue;
 
-    for (int i = 0; g_spec[i].kind != K_NONE; i++) {
-        if (k + 2 > (int)(sizeof(f) / sizeof(f[0])) - 1) break;
-        f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
-                                              (uint32_t)g_spec[i].nr, 0, 1);
-        f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE);
+        ents[n].nr = nr;
+        if (g_spec[i].kind == K_FAKE0) {
+            ents[n].action = WSF_ERRNO0;
+        } else if (g_spec[i].kind == K_GETUID && g_cfg.fake_root) {
+            ents[n].action = WSF_ERRNO0;
+        } else {
+            ents[n].action = WSF_TRACE;
+        }
         n++;
     }
-    f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+
+    k = wsl1_seccomp_build(ents, n, (uint32_t)AUDIT_ARCH_AARCH64, f,
+                           (int)(sizeof(f) / sizeof(f[0])));
+    if (k < 0) return -1;
 
     prog.len = (unsigned short)k;
     prog.filter = f;
@@ -1540,7 +1559,6 @@ int wsl1_install_seccomp(void)
      * 日志一律交给父进程打，__android_log_print 可能在 fork 瞬间撞上
      * 其它线程持有的锁，表现是子进程挂死在 exec 之前。
      */
-    (void)n;
     return 0;
 }
 

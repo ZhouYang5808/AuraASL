@@ -78,6 +78,13 @@ if command -v gcc >/dev/null 2>&1; then
     exit "$SIGSYS_RC"
   fi
 
+  # seccomp 过滤器（1.32）：二分查找 + K_FAKE0/getuid 内核直接返回，生成之后
+  # 既要过解释器逐条核对，也要真的装进内核跑一遍
+  gcc -O1 -Wall -Wextra -I core/src/main/cpp \
+      core/src/main/cpp/seccomp_filter.c core/src/test/test_seccomp_filter.c \
+      -o /tmp/auraasl_test_secf
+  timeout 30 /tmp/auraasl_test_secf
+
   # 分层基准（只打印，不作为构建门禁）：读串与状态查找两层的单次成本
   gcc -O2 -DWSL1_HOSTTEST -I core/src/main/cpp \
       core/src/main/cpp/mem.c core/src/test/bench_layers.c -o /tmp/auraasl_bench

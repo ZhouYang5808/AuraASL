@@ -2,10 +2,27 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：**1.31**（versionCode 31，构建串 `AuraASL/1.31 (built Dec 20 2026 11:44:27)`）
+- 最新版本：**1.32**（versionCode 32，构建串 `AuraASL/1.32 (built Dec 24 2026 21:06:56)`）
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.32 — 2026-12-24
+
+**性能优化：seccomp 过滤改为二分查找、能直接给出结果的系统调用不再进入 ptrace；exec 参数批量读取；路径翻译热路径去掉多余格式化。**
+
+- seccomp-bpf 过滤器重写（新增 `seccomp_filter.c/.h`）：
+  - 判定从**逐条线性比较**改为按 syscall 号**二分查找**。过滤器在 guest 的每一次系统调用上都会执行（包括不拦截的 `read`/`write`/`futex`），以前这些调用要把翻译表 54 条比较全部走完（约 59 条 BPF 指令），现在最多 6 次 JGT + 1 次 JEQ（约 11 条），内核侧过滤开销降到约 1/5。
+  - `K_FAKE0`（`mount`/`chroot`/`setuid`/`setgroups`/`fchownat`/`fchown` 等 18 条）语义本来就是"丢弃这次调用并返回 0"，改为用 `SECCOMP_RET_ERRNO|0` 由内核直接返回 0，**不再产生 ptrace 停点**（此前每条是 入口+出口 两个停点）。dpkg 解包每个文件的 `fchownat`、脚本里的 `setuid` 都直接省掉。
+  - `fake_root` 打开时 `getuid`/`geteuid`/`getgid`/`getegid` 同样由内核直接返回 0，零停点。
+  - 其余翻译表内的调用仍返回 `SECCOMP_RET_TRACE` 交给监管线程；`seccomp` 不可用时照旧退回全量 ptrace 模式。
+- `exec` 参数读取：`argv` 指针数组改为 `wmem_read_ptrs()` 用 `process_vm_readv` 一次读一段（每页最多 2KB），不再每个指针一次系统调用；命令行长、脚本/exec 密集的场景（dpkg postinst、npm 生命周期脚本）少了一串监管线程往返。
+- 路径翻译热路径：
+  - `wpath_canon()` 结尾的 `snprintf("%s")` 换成 `memcpy`，少一次格式解析。
+  - `/proc` 精确重定向表先按 `/proc/` 后第一个字符快筛，`/proc/self/status`、`/proc/self/maps` 这类高频路径不再逐个 `strcmp` 9 条表项。
+- 测试：新增 `core/src/test/test_seccomp_filter.c`（解释器逐条核对生成树、覆盖错架构 KILL / 未登记 ALLOW / 重复号 / 容量不足，并真的装进内核验证 `getuid`→0、`openat`→ENOSYS、无关调用放行）；`test_path`、`SnapshotTest`、SIGSYS 兜底、监管唤醒、审计 socket 测试全部通过。两个 APK 签名不变。
 
 ---
 

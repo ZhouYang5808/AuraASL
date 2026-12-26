@@ -57,7 +57,7 @@ void wpath_canon(const char *in, char *out, size_t cap)
     size_t n = 0;
     const char *p = in;
 
-    if (!in || !*in) { snprintf(out, cap, "/"); return; }
+    if (!in || !*in) { copy_str("/", out, cap); return; }
     if (in[0] != '/') { /* 相对路径先加根，调用方保证语义 */
         buf[n++] = '/';
     }
@@ -71,7 +71,7 @@ void wpath_canon(const char *in, char *out, size_t cap)
         buf[n++] = *p;
     }
     buf[n] = 0;
-    if (n == 0) { snprintf(out, cap, "/"); return; }
+    if (n == 0) { copy_str("/", out, cap); return; }
 
     /* 第二遍：处理 . 和 .. */
     char tmp[WSL1_MAXPATH];
@@ -102,7 +102,7 @@ void wpath_canon(const char *in, char *out, size_t cap)
     }
     tmp[tn] = 0;
     if (tn == 0) { tmp[tn++] = '/'; tmp[tn] = 0; }
-    snprintf(out, cap, "%s", tmp);
+    copy_str(tmp, out, cap);
 }
 
 /*
@@ -194,10 +194,19 @@ int wpath_redirect(pid_t tid, const char *in, char *out, size_t cap)
 
     /* 按首字母分派：绝大多数路径是 /usr /etc /home，走不到任何比较 */
     if (in[1] == 'p' && !strncmp(in, "/proc", 5) && (in[5] == 0 || in[5] == '/')) {
-        for (i = 0; g_redir[i].from; i++) {
-            if (!strcmp(in, g_redir[i].from)) {
-                snprintf(out, cap, "%s/%s", g_cfg.fakedir, g_redir[i].suffix);
-                return 1;
+        /*
+         * 重定向表里只有 9 个精确路径，首字母分别是 v/c/m/f/s/t。
+         * /proc/self/maps、/proc/self/status 这些高频读走得很频繁，
+         * 先用首字母把它们挡在 strcmp 循环之外。
+         */
+        char k0 = in[5] ? in[6] : 0;   /* "/proc/" 之后的第一个字符 */
+        if (k0 == 'v' || k0 == 'c' || k0 == 'm' || k0 == 'f'
+            || k0 == 's' || k0 == 't') {
+            for (i = 0; g_redir[i].from; i++) {
+                if (!strcmp(in, g_redir[i].from)) {
+                    snprintf(out, cap, "%s/%s", g_cfg.fakedir, g_redir[i].suffix);
+                    return 1;
+                }
             }
         }
 

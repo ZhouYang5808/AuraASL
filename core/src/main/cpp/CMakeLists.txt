@@ -8,6 +8,7 @@ add_library(auraaslcore SHARED
         mem.c
         elf.c
         super.c
+        seccomp_filter.c
         session.c
         log.c
         jni.c)
