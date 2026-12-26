@@ -7,13 +7,28 @@ val auraaslTargetSdk = (project.findProperty("auraaslTargetSdk") as? String ?: "
 android {
     namespace = "com.AuraASL.desktop"
     compileSdk = 34
+    ndkVersion = "26.1.10909125"
 
     defaultConfig {
         applicationId = "com.AuraASL.desktop"
         minSdk = 26
         targetSdk = auraaslTargetSdk
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+        ndk {
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    buildFeatures {
+        aidl = true
     }
 
     compileOptions {
@@ -25,8 +40,14 @@ android {
         getByName("debug") { isMinifyEnabled = false }
         getByName("release") {
             isMinifyEnabled = false
-            // 和核心 / 终端用同一把 debug key 签名
+            // 和核心 / 终端用同一把 debug key 签名（BIND_CORE 是签名级权限）
             signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 

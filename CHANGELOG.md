@@ -2,13 +2,25 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.33**（versionCode 33）；新增图形桌面 **AuraASL 桌面 1.0**（包名 `com.AuraASL.desktop`，1.34 图形化第一步，versionCode 1）
+- 最新版本：核心 / 终端 **1.33**（versionCode 33）；图形桌面 **AuraASL 桌面 1.1**（包名 `com.AuraASL.desktop`，1.35 图形化第二步，versionCode 2）
 - 核心 / 终端构建串：`AuraASL/1.33 (built Dec 26 2026 23:01:20)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.35 — 2026-12-27（图形化 · 第二步：AuraASL 桌面 1.1 终端接入核心 PTY）
+
+**桌面里的「终端」不再是演示命令集：绑定 AuraASL 核心、直接读写真实 PTY，跑的是 Ubuntu 的 bash / apt / vim。**
+
+- **接入核心服务**：桌面模块新增 AIDL（`IAuraCore` / `IPrepareCallback` / `SessionHandle`）、`CoreClient` 与 `SessionHandle`，清单声明 `com.auraasl.core.permission.BIND_CORE`（与核心同签名即可绑定）；点 Dock「终端」时绑定核心，后台线程调用 `openSession("/usr/local/bin/auraasl-init", env, cols, rows)` 建会话（与「AuraASL 终端」同一协议：`COLORTERM=truecolor`、`TERM=xterm-256color`、`PS1`），拿到跨进程 PTY master fd。
+- **真实终端渲染**：桌面内置一份 xterm 子集模拟器（256 色、SGR 粗体/下划线/反显/隐藏、备用屏、UTF-8、3000 行回滚缓冲）；窗口按内容区像素大小计算列行，按等宽网格逐格绘制，橙色块状光标；沿用 Ubuntu 紫底（`#300A24`）浅字；右侧橙色滚动条显示回滚位置。
+- **输入直通 PTY**：可见字符 / 空格 / 回车（CR）/ 退格（0x7F）/ Tab / Del（`ESC[3~`）/ 方向键（`ESC[A/B/C/D`）/ Esc / Ctrl+字母（Ctrl+C=0x03、Ctrl+L=0x0C、Ctrl+D=0x04…）全部发给真实 shell；vim / htop / apt 等全屏程序可用（备用屏 + 光标定位 + 颜色）。
+- **回滚与窗口尺寸**：双指滚轮按行翻阅历史输出，打字时自动回到底部；键盘展开把窗口顶部压缩成矮条带时，自动把新列行数通过 `ioctl(TIOCSWINSZ)` 同步给 PTY（桌面自带 `lib/auraasldesktop.so`，`Pty.nativeResize`），避免程序按旧列数排版折行错位。
+- **会话生命周期**：每个终端窗口一个独立 PTY 会话；关闭窗口或退出桌面即关闭本地 master fd，并让核心 `closeSession` 回收进程树；核心未安装或 rootfs 未就绪时窗口内直接显示原因（「无法绑定核心服务…」「核心尚未安装 Ubuntu 24.04 rootfs…」）；会话中途结束会在终端末尾追加 `[AuraASL] 会话已结束`。
+- **版本与产物**：桌面 **1.1**（versionCode 2，包名不变 `com.AuraASL.desktop`），核心 / 终端仍为 1.33；三个 APK 同签名（`9a3c4075…07252c`）可覆盖安装；`dist/auraasl-desktop-1.1.apk` 约 125 KB（含 arm64 native 与签名块）。
+- **测试**：`DesktopCoreTest`（纯 JVM）改为校验终端会话契约 —— 按窗口尺寸只创建一次后端、输出进入模拟器并定位光标、多行输出形成回滚历史、双指按行滚动 / 输入回底、resize 转发后端且不重开会话、关闭释放、连接失败状态与标题；`tools/desktoppreview/` 新增内存桩 `FakeTerminalBackend`（彩色提示符 / `help` 长输出）验证真彩色渲染、回滚与滚动条，`dist/desktop-preview/` 同步 14 张效果图。
 
 ## 1.34 — 2026-12-26（图形化 · 第一步：AuraASL 桌面 1.0）
 

@@ -5,6 +5,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 
 /**
@@ -35,17 +36,18 @@ final class DeskWindows {
         float keyboardTop();
         /** 左侧 Dock 的右边界 x，窗口贴合时从它右边开始，避免文字被 Dock 挡住 */
         float leftInset();
+        /** 后台线程有新输出 / 状态变化时请求重绘（会转成 postInvalidate） */
+        void redraw();
     }
 
     static final class Win {
         final int app;
         float x, y, w, h;
 
-        // 终端
-        MiniShell shell;
-        StringBuilder input;
-        final ArrayList<String> hist = new ArrayList<>();
-        int histIdx;
+        // 终端（真实 PTY 会话：xterm 模拟器 + 核心后端）
+        TerminalSession term;
+        float cellH;          // 当前行高（双指滚轮把位移换算成行数）
+        float scrollAcc;      // 滚轮余量（不足一行时先攒着）
 
         // 文本编辑器
         TextBuffer buf;
@@ -56,7 +58,6 @@ final class DeskWindows {
         // 双指滚轮：内容纵向滚动（像素）
         float scrollY;
         float maxScrollPx;
-        boolean followBottom = true;   // 终端：新输出时贴底
         boolean followCaret = true;    // 编辑器：输入时跟随光标
 
         // 键盘弹出时的“可见条带”适配
@@ -65,12 +66,7 @@ final class DeskWindows {
 
         Win(int app) {
             this.app = app;
-            if (app == APP_TERMINAL) {
-                shell = new MiniShell();
-                input = new StringBuilder();
-            } else if (app == APP_EDITOR) {
-                buf = new TextBuffer();
-            }
+            if (app == APP_EDITOR) buf = new TextBuffer();
         }
 
         boolean isText() { return app == APP_TERMINAL || app == APP_EDITOR; }
@@ -86,16 +82,18 @@ final class DeskWindows {
     private final Ui ui;
     private final Host host;
     private final float d;
+    private final TerminalBackend.Factory backendFactory;
     private final ArrayList<Win> wins = new ArrayList<>();
     private Win textFocus;
     private int cascade;
 
     private float W, H, topBar;
 
-    DeskWindows(Ui ui, Host host) {
+    DeskWindows(Ui ui, Host host, TerminalBackend.Factory backendFactory) {
         this.ui = ui;
         this.host = host;
         this.d = ui.d;
+        this.backendFactory = backendFactory;
     }
 
     float headerH() { return 36f * d; }
@@ -127,6 +125,9 @@ final class DeskWindows {
         Win w = find(app);
         if (w == null) {
             w = new Win(app);
+            if (app == APP_TERMINAL) {
+                w.term = new TerminalSession(backendFactory::create, host::redraw);
+            }
             float ww = Math.min(W * 0.58f, 600f * d);
             float wh = Math.min(H * 0.72f, 430f * d);
             float areaL = 84f * d, areaT = topBar + 8f * d, areaR = W - 12f * d, areaB = H - 12f * d;
@@ -189,6 +190,16 @@ final class DeskWindows {
     void close(Win w) {
         wins.remove(w);
         if (textFocus == w) textFocus = null;
+        if (w.term != null) w.term.close();
+    }
+
+    /** 退出桌面：关掉所有终端会话（否则核心里的 shell 会一直挂着） */
+    void shutdown() {
+        for (Win w : new ArrayList<>(wins)) {
+            if (w.term != null) w.term.close();
+        }
+        wins.clear();
+        textFocus = null;
     }
 
     /** 关闭最顶层窗口；没有窗口返回 false */
@@ -229,15 +240,29 @@ final class DeskWindows {
     boolean scroll(float dyPx) {
         Win w = wins.isEmpty() ? null : wins.get(wins.size() - 1);
         if (w == null) return false;
-        if (w.app != APP_TERMINAL && w.app != APP_EDITOR && w.app != APP_FILES) return false;
+        if (w.app == APP_TERMINAL) {
+            // 终端：把像素位移换算成整行，滚动模拟器的回滚缓冲
+            if (w.term == null || w.cellH <= 0.5f) return false;
+            w.scrollAcc += dyPx;
+            int lines = (int) (w.scrollAcc / w.cellH);
+            if (lines == 0) return false;
+            w.scrollAcc -= lines * w.cellH;
+            boolean moved = w.term.scrollByLines(lines);
+            syncTermScroll(w);
+            return moved;
+        }
+        if (w.app != APP_EDITOR && w.app != APP_FILES) return false;
         float before = w.scrollY;
         w.scrollY = Ui.clamp(w.scrollY - dyPx, 0f, Math.max(0f, w.maxScrollPx));
-        if (w.app == APP_TERMINAL) {
-            w.followBottom = w.scrollY >= w.maxScrollPx - 0.5f;
-        } else if (w.app == APP_EDITOR) {
-            w.followCaret = false;
-        }
+        if (w.app == APP_EDITOR) w.followCaret = false;
         return w.scrollY != before;
+    }
+
+    private void syncTermScroll(Win w) {
+        if (w.term == null || w.cellH <= 0f) return;
+        int hist = w.term.historySize();
+        w.maxScrollPx = hist * w.cellH;
+        w.scrollY = (hist - w.term.scrollOffset()) * w.cellH;
     }
 
     // ---------------- 文本输入路由 ----------------
@@ -258,15 +283,17 @@ final class DeskWindows {
         return w;
     }
 
+    private boolean isTerminal(Win w) {
+        return w != null && w.app == APP_TERMINAL && w.term != null;
+    }
+
     void typeChar(char c) {
         Win w = targetOrOpen();
         if (w.app == APP_EDITOR) {
             w.buf.insert(c);
             w.followCaret = true;
-        } else {
-            if (w.input.length() > 400) w.input.setLength(400);
-            w.input.append(c);
-            w.followBottom = true;
+        } else if (w.term != null) {
+            w.term.write(String.valueOf(c).getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -276,17 +303,19 @@ final class DeskWindows {
         if (w.app == APP_EDITOR) {
             w.buf.backspace();
             w.followCaret = true;
-        } else {
-            if (w.input.length() > 0) w.input.setLength(w.input.length() - 1);
-            w.followBottom = true;
+        } else if (w.term != null) {
+            w.term.write("\u007f");
         }
     }
 
     void deleteForward() {
         Win w = focusedText();
-        if (w != null && w.app == APP_EDITOR) {
+        if (w == null) return;
+        if (w.app == APP_EDITOR) {
             w.buf.deleteForward();
             w.followCaret = true;
+        } else if (w.term != null) {
+            w.term.write("\u001b[3~");
         }
     }
 
@@ -296,9 +325,8 @@ final class DeskWindows {
         if (w.app == APP_EDITOR) {
             w.buf.insert("  ");
             w.followCaret = true;
-        } else {
-            w.input.append("  ");
-            w.followBottom = true;
+        } else if (w.term != null) {
+            w.term.write("\t");
         }
     }
 
@@ -308,18 +336,9 @@ final class DeskWindows {
         if (w.app == APP_EDITOR) {
             w.buf.insert('\n');
             w.followCaret = true;
-            return;
+        } else if (w.term != null) {
+            w.term.write("\r");
         }
-        String line = w.input.toString();
-        if (!line.trim().isEmpty()) {
-            w.hist.add(line);
-            if (w.hist.size() > 60) w.hist.remove(0);
-        }
-        w.histIdx = w.hist.size();
-        w.shell.run(line);
-        w.followBottom = true;
-        w.input.setLength(0);
-        while (w.shell.screen().size() > 300) w.shell.screen().remove(0);
     }
 
     void arrow(int dir) {
@@ -331,45 +350,30 @@ final class DeskWindows {
             w.followCaret = true;
             return;
         }
-        // 终端：↑ / ↓ 翻命令历史
-        if (w.app == APP_TERMINAL) {
-            if (w.hist.isEmpty()) return;
-            if (dir == KeyboardLayout.ACT_UP) {
-                if (w.histIdx > 0) w.histIdx--;
-            } else if (dir == KeyboardLayout.ACT_DOWN) {
-                if (w.histIdx < w.hist.size() - 1) w.histIdx++;
-                else {
-                    w.histIdx = w.hist.size();
-                    w.input.setLength(0);
-                    return;
-                }
-            } else {
-                return;
-            }
-            w.input.setLength(0);
-            if (w.histIdx >= 0 && w.histIdx < w.hist.size()) w.input.append(w.hist.get(w.histIdx));
-            w.followBottom = true;
+        if (w.term != null) {
+            int d = -1;
+            if (dir == KeyboardLayout.ACT_UP) d = 0;
+            else if (dir == KeyboardLayout.ACT_DOWN) d = 1;
+            else if (dir == KeyboardLayout.ACT_LEFT) d = 2;
+            else if (dir == KeyboardLayout.ACT_RIGHT) d = 3;
+            if (d >= 0) w.term.arrow(d);
         }
     }
 
-    /** Ctrl+C：终端里取消当前行 */
-    void interrupt() {
+    /** Ctrl+字母：终端里发对应的控制字节（Ctrl+C=0x03、Ctrl+L=0x0C…） */
+    void controlChar(char c) {
         Win w = focusedText();
-        if (w != null && w.app == APP_TERMINAL) {
-            w.shell.screen().add(w.shell.prompt() + w.input + "^C");
-            w.input.setLength(0);
-            w.followBottom = true;
+        if (!isTerminal(w)) return;
+        int up = Character.toUpperCase(c);
+        if (up >= '@' && up <= '_') {
+            w.term.write(new byte[]{(byte) (up & 0x1F)});
         }
     }
 
-    /** Ctrl+L：清屏 */
-    void clearScreen() {
+    /** Esc 键：终端里当转义键发给 PTY */
+    void sendEsc() {
         Win w = focusedText();
-        if (w != null && w.app == APP_TERMINAL) {
-            w.shell.clear();
-            w.input.setLength(0);
-            w.followBottom = true;
-        }
+        if (isTerminal(w)) w.term.write(new byte[]{0x1B});
     }
 
     // ---------------- 内容点击 ----------------
@@ -415,7 +419,7 @@ final class DeskWindows {
 
     private String titleFor(Win w) {
         switch (w.app) {
-            case APP_TERMINAL: return "终端 — 演示";
+            case APP_TERMINAL: return w.term == null ? "终端" : w.term.title();
             case APP_EDITOR: return "文本编辑器 — 未命名";
             case APP_FILES: return "文件 — 主目录";
             case APP_SETTINGS: return "设置";
@@ -511,6 +515,16 @@ final class DeskWindows {
 
     // ---------------- 终端 ----------------
 
+    /** 终端底色 / 默认前景色（沿用 Ubuntu 紫底浅字；ANSI 0 号色仍是黑） */
+    private static final int TERM_BG = 0xFF300A24;
+    private static final int TERM_FG = 0xFFEEEEEC;
+
+    private final Paint termPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint termBg = new Paint();
+    private char[] snapText, snapOne = new char[1], termRun = new char[256];
+    private short[] snapFg, snapBg, snapAttr;
+    private final int[] snapMeta = new int[8];
+
     /** 按像素宽度折行（中英文混排也不会溢出） */
     private static void wrap(Paint p, String s, float maxW, ArrayList<String> out) {
         if (s.isEmpty()) {
@@ -534,95 +548,166 @@ final class DeskWindows {
     private void drawTerminal(Canvas c, Win w, float x, float y, float ww, float hh) {
         Ui u = ui;
         u.f.setStyle(Paint.Style.FILL);
-        u.f.setColor(0xFF300A24);
+        u.f.setColor(TERM_BG);
         c.drawRect(x, y, x + ww, y + hh, u.f);
 
-        boolean compact = hh < 140f * d;   // 键盘弹出时的矮条带：压紧行距与边距
-        float padX = 12f * d, padY = (compact ? 5f : 9f) * d;
-        Paint mp = u.m;
-        mp.setTypeface(Typeface.MONOSPACE);
-        mp.setTextSize((compact ? 11.5f : 12.5f) * d);
-        float lineH = (compact ? 14f : 17f) * d;
-        float maxW = ww - 2f * padX;
+        TerminalSession ts = w.term;
+        if (ts == null) return;
 
-        ArrayList<String> lines = new ArrayList<>();
-        ArrayList<Integer> kinds = new ArrayList<>(); // 0 输出 1 历史命令行 2 当前输入行
-        for (String s : w.shell.screen()) {
-            int kind = s.startsWith(MiniShell.USER_HOST) ? 1 : 0;
-            ArrayList<String> tmp = new ArrayList<>();
-            wrap(mp, s, maxW, tmp);
-            for (String t : tmp) {
-                lines.add(t);
-                kinds.add(kind);
+        boolean compact = hh < 150f * d;   // 键盘弹出时的矮条带：压紧字号与边距
+        termPaint.setTypeface(Ui.MONO);
+        termPaint.setTextSize((compact ? 10.5f : 12.5f) * d);
+        Paint.FontMetrics fm = termPaint.getFontMetrics();
+        float cellW = termPaint.measureText("M");
+        if (cellW < 1f) cellW = termPaint.getTextSize() * 0.6f;
+        float cellH = (float) Math.ceil(fm.descent - fm.ascent + fm.leading);
+        if (cellH < 1f) cellH = termPaint.getTextSize() * 1.25f;
+
+        float padX = (compact ? 6f : 10f) * d;
+        float padY = (compact ? 4f : 7f) * d;
+        float rightPad = 10f * d;          // 给右侧滚动条留位置
+        int cols = Math.max(10, (int) ((ww - padX - rightPad) / cellW));
+        int rows = Math.max(2, (int) ((hh - 2f * padY) / cellH));
+        w.cellH = cellH;
+        ts.ensureLayout(cols, rows);
+
+        TerminalEmulator e = ts.emulator();
+        synchronized (e) {
+            int need = e.screen().cols * e.screen().rows;
+            if (snapText == null || snapText.length < need) {
+                snapText = new char[need];
+                snapFg = new short[need];
+                snapBg = new short[need];
+                snapAttr = new short[need];
             }
+            e.snapshot(ts.scrollOffset(), snapText, snapFg, snapBg, snapAttr, snapMeta);
         }
 
-        String prompt = w.shell.prompt();
-        String in = w.input.toString();
-        String comb = prompt + in;
-        int firstInput = lines.size();
-        ArrayList<String> tmp = new ArrayList<>();
-        wrap(mp, comb, maxW, tmp);
-        for (String t : tmp) {
-            lines.add(t);
-            kinds.add(2);
+        syncTermScroll(w);
+
+        int stride = snapMeta[5];
+        int vrows = Math.min(snapMeta[4], rows);
+        int vcols = Math.min(stride, cols);
+        float left0 = x + padX;
+        float top0 = y + padY;
+
+        // 先铺网格底色（含 ANSI 显式背景 / 反显）
+        for (int r = 0; r < vrows; r++) {
+            drawTermRowBg(c, r, top0 + r * cellH, snapBg, snapAttr, snapFg, r * stride, vcols, left0, cellW, cellH);
+        }
+        // 再画文字
+        termPaint.setStyle(Paint.Style.FILL);
+        for (int r = 0; r < vrows; r++) {
+            drawTermRowText(c, r, top0 + r * cellH - fm.ascent, snapText, snapFg, snapBg, snapAttr,
+                    r * stride, vcols, left0, cellW, cellH);
         }
 
-        int total = lines.size();
-        float viewH = hh - 2f * padY;
-        w.maxScrollPx = Math.max(0f, total * lineH - viewH);
-        if (w.followBottom) w.scrollY = w.maxScrollPx;
-        w.scrollY = Ui.clamp(w.scrollY, 0f, w.maxScrollPx);
-
-        Paint.FontMetrics fm = mp.getFontMetrics();
-        float fh = fm.descent - fm.ascent;
-        float topY = y + padY;
-        float baseX = x + padX;
-        int first = Math.max(0, (int) (w.scrollY / lineH));
-        for (int i = first; i < total; i++) {
-            float lineTop = topY + i * lineH - w.scrollY;
-            if (lineTop >= y + hh) break;
-            if (lineTop + lineH <= y) continue;
-            float baseline = lineTop + (lineH - fh) / 2f - fm.ascent;
-            String line = lines.get(i);
-            int kind = kinds.get(i);
-            if (kind == 2 && i == firstInput && line.length() > 0) {
-                // 第一段输入行：提示符绿色、输入白色；二者以真实像素宽度拼接
-                int pp = Math.min(prompt.length(), line.length());
-                String pstr = line.substring(0, pp);
-                mp.setColor(0xFF9FE37F);
-                c.drawText(pstr, baseX, baseline, mp);
-                if (pp < line.length()) {
-                    float pw = mp.measureText(pstr);
-                    mp.setColor(0xFFFFFFFF);
-                    c.drawText(line.substring(pp), baseX + pw, baseline, mp);
+        // 光标：在底部（未回滚）且不是备用屏时显示橙色块状光标
+        if (ts.scrollOffset() == 0 && snapMeta[2] == 1 && snapMeta[3] == 0) {
+            int cx = snapMeta[0], cy = snapMeta[1];
+            if (cx >= 0 && cx < vcols && cy >= 0 && cy < vrows) {
+                float cxp = left0 + cx * cellW;
+                float cyp = top0 + cy * cellH;
+                termBg.setStyle(Paint.Style.FILL);
+                termBg.setColor(Ui.ORANGE);
+                c.drawRect(cxp, cyp, cxp + cellW, cyp + cellH, termBg);
+                char ch = snapText[cy * stride + cx];
+                if (ch != 0 && ch != ' ') {
+                    termPaint.setColor(TERM_BG);
+                    snapOne[0] = ch;
+                    c.drawText(snapOne, 0, 1, cxp, cyp - fm.ascent, termPaint);
                 }
-            } else if (kind == 2) {
-                mp.setColor(0xFFFFFFFF);
-                c.drawText(line, baseX, baseline, mp);
-            } else if (kind == 1) {
-                mp.setColor(0xFF9FE37F);
-                c.drawText(line, baseX, baseline, mp);
-            } else {
-                mp.setColor(0xFFEEEEEC);
-                c.drawText(line, baseX, baseline, mp);
             }
         }
 
-        // 输入光标（当前输入行可见时才画）
-        if (!lines.isEmpty()) {
-            int li = total - 1;
-            float lineTop = topY + li * lineH - w.scrollY;
-            if (lineTop + lineH > y && lineTop < y + hh) {
-                float lastBase = lineTop + (lineH - fh) / 2f - fm.ascent;
-                float cx = baseX + mp.measureText(lines.get(li)) + 1f * d;
-                float cw = Math.max(2f * d, mp.measureText("M"));
-                if (cx + cw > x + ww - padX) cx = x + ww - padX - cw;
-                u.f.setStyle(Paint.Style.FILL);
-                u.f.setColor(0xE6E95420);
-                c.drawRect(cx, lastBase + fm.ascent, cx + cw, lastBase + fm.descent, u.f);
+        // 还没收到任何输出时：在终端里显示连接状态 / 错误原因
+        if (!ts.gotOutput()) {
+            String msg = ts.statusMessage();
+            if (msg != null && !msg.isEmpty()) {
+                termPaint.setColor(0xFF9FE37F);
+                ArrayList<String> lines = new ArrayList<>();
+                for (String part : msg.split("\n")) {
+                    wrap(termPaint, part, Math.max(40f * d, ww - 2f * padX), lines);
+                }
+                float ly = top0;
+                for (String line : lines) {
+                    if (ly + cellH > y + hh - padY) break;
+                    c.drawText(line, left0, ly - fm.ascent, termPaint);
+                    ly += cellH;
+                }
             }
         }
+    }
+
+    private void drawTermRowBg(Canvas c, int r, float top, short[] bg, short[] attr, short[] fg,
+                               int base, int count, float left, float cellW, float cellH) {
+        int x = 0;
+        while (x < count) {
+            int b = bg[base + x];
+            int a = attr[base + x];
+            int run = 1;
+            while (x + run < count && bg[base + x + run] == b && attr[base + x + run] == a) run++;
+            int color = b == TerminalEmulator.COLOR_DEFAULT ? TERM_BG
+                    : TerminalEmulator.PALETTE[b & 0xFF];
+            if ((a & TerminalEmulator.A_REVERSE) != 0) {
+                int f = fg[base + x];
+                color = f == TerminalEmulator.COLOR_DEFAULT ? TERM_FG
+                        : TerminalEmulator.PALETTE[f & 0xFF];
+            }
+            if (color != TERM_BG) {
+                termBg.setStyle(Paint.Style.FILL);
+                termBg.setColor(color);
+                c.drawRect(left + x * cellW, top, left + (x + run) * cellW, top + cellH, termBg);
+            }
+            x += run;
+        }
+    }
+
+    private void drawTermRowText(Canvas c, int r, float baseline, char[] text, short[] fg, short[] bg,
+                                 short[] attr, int base, int count, float left, float cellW, float cellH) {
+        int x = 0;
+        while (x < count) {
+            int f = fg[base + x];
+            int a = attr[base + x];
+            int run = 1;
+            while (x + run < count && fg[base + x + run] == f && attr[base + x + run] == a) run++;
+            if ((a & TerminalEmulator.A_INVISIBLE) == 0) {
+                if (termRun.length < run) termRun = new char[run];
+                int n = 0;
+                boolean hasGlyph = false;
+                for (int i = 0; i < run; i++) {
+                    char ch = text[base + x + i];
+                    if (ch == 0) continue;            // 宽字符占位
+                    termRun[n++] = ch;
+                    if (ch != ' ') hasGlyph = true;
+                }
+                boolean lineAttr = (a & (TerminalEmulator.A_UNDERLINE
+                        | TerminalEmulator.A_STRIKE)) != 0;
+                if (!lineAttr) {
+                    while (n > 0 && termRun[n - 1] == ' ') n--;
+                }
+                if (n > 0 && (hasGlyph || lineAttr)) {
+                    int color = f == TerminalEmulator.COLOR_DEFAULT ? TERM_FG
+                            : TerminalEmulator.PALETTE[f & 0xFF];
+                    if ((a & TerminalEmulator.A_REVERSE) != 0) {
+                        int b2 = bg[base + x];
+                        color = b2 == TerminalEmulator.COLOR_DEFAULT ? TERM_BG
+                                : TerminalEmulator.PALETTE[b2 & 0xFF];
+                    }
+                    if ((a & TerminalEmulator.A_BOLD) != 0) color = brighten(color);
+                    termPaint.setColor(color);
+                    c.drawText(termRun, 0, n, left + x * cellW, baseline, termPaint);
+                }
+            }
+            x += run;
+        }
+    }
+
+    private static int brighten(int c) {
+        int r = Math.min(255, ((c >> 16) & 0xFF) + 40);
+        int g = Math.min(255, ((c >> 8) & 0xFF) + 40);
+        int b = Math.min(255, (c & 0xFF) + 40);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
     // ---------------- 文本编辑器 ----------------
@@ -767,7 +852,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "直接点按 · 长按拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.0 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.1 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {
@@ -819,12 +904,12 @@ final class DeskWindows {
         u.setText(u.t, 18f * d, 0xFF2E3436, true);
         u.textC(c, "AuraASL 桌面", cx, y + 78f * d, u.t);
         u.setText(u.t, 11.5f * d, 0xFF6E7478, false);
-        u.textC(c, "版本 1.0 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
+        u.textC(c, "版本 1.1 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
 
         String[] info = {
                 "包名　com.AuraASL.desktop",
+                "终端　连接 AuraASL 核心 PTY（真实 bash）",
                 "输入　直接触控 + 双指滚轮 + 分体键盘",
-                "参考　Ubuntu 24.04 GNOME · Yaru 配色",
                 "实现　纯 Canvas 自绘，零 UI 三方库",
         };
         u.setText(u.t, 11.5f * d, 0xFF4F555A, false);

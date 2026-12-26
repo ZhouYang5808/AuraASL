@@ -140,4 +140,9 @@ public class Canvas {
         g.setFont(f);
         g.drawString(s, x, y);
     }
+
+    public void drawText(char[] text, int index, int count, float x, float y, Paint pt) {
+        if (text == null || count <= 0) return;
+        drawText(new String(text, index, count), x, y, pt);
+    }
 }

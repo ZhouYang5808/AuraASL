@@ -92,40 +92,102 @@ public final class DesktopCoreTest {
         tb.clear();
         check(tb.text().isEmpty() && tb.caret() == 0, "clear");
 
-        // 迷你终端
-        MiniShell sh = new MiniShell("2026年12月26日 23:30:00");
-        check(sh.absPath().equals("/home/auraasl"), "pwd 初始");
-        sh.run("pwd");
-        check(sh.screen().get(sh.screen().size() - 1).equals("/home/auraasl"), "pwd 输出");
-        sh.run("echo hello world");
-        check(sh.screen().get(sh.screen().size() - 1).equals("hello world"), "echo 输出");
-        sh.run("ls");
-        check(sh.screen().get(sh.screen().size() - 1).contains("桌面"), "ls 输出");
-        sh.run("cd 桌面");
-        check(sh.absPath().equals("/home/auraasl/桌面"), "cd 桌面: " + sh.absPath());
-        sh.run("cd ..");
-        check(sh.absPath().equals("/home/auraasl"), "cd ..: " + sh.absPath());
-        sh.run("cd /");
-        check(sh.absPath().equals("/"), "cd /");
-        sh.run("cd ~");
-        check(sh.absPath().equals("/home/auraasl"), "cd ~");
-        sh.run("date");
-        check(sh.screen().get(sh.screen().size() - 1).equals("2026年12月26日 23:30:00"), "date");
-        sh.run("不存在的命令");
-        check(sh.screen().get(sh.screen().size() - 1).contains("未找到命令"), "未知命令");
-        int before = sh.screen().size();
-        sh.run("clear");
-        check(sh.screen().isEmpty(), "clear 清屏: " + before);
-        sh.run("clear");
-        sh.run("help");
-        boolean hasHelp = false;
-        for (String s : sh.screen()) if (s.contains("可用命令")) hasHelp = true;
-        check(hasHelp, "help");
+        // 终端会话（与核心后端的接口契约；用内存桩验证）
+        final int[] openedCols = {0}, openedRows = {0}, resizedCols = {0}, resizedRows = {0};
+        final int[] openedCount = {0};
+        final boolean[] closed = {false};
+        final java.util.ArrayList<String> written = new java.util.ArrayList<>();
+        final TerminalBackend.Callback[] cbRef = new TerminalBackend.Callback[1];
+        TerminalSession.BackendProvider provider = () -> new TerminalBackend() {
+            @Override
+            public void open(int cols, int rows, Callback cb) {
+                openedCount[0]++;
+                openedCols[0] = cols;
+                openedRows[0] = rows;
+                cbRef[0] = cb;
+                cb.onState(STATE_CONNECTED, "已连接核心会话 1");
+            }
 
-        // 提示符
-        check(sh.prompt().equals("auraasl@aura:~$ "), "prompt: [" + sh.prompt() + "]");
+            @Override
+            public void write(byte[] data) {
+                written.add(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+            }
 
-        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 迷你终端）");
+            @Override
+            public void resize(int cols, int rows) {
+                resizedCols[0] = cols;
+                resizedRows[0] = rows;
+            }
+
+            @Override
+            public void close() {
+                closed[0] = true;
+            }
+        };
+        TerminalSession ts = new TerminalSession(provider, null);
+        ts.ensureLayout(60, 20);
+        check(openedCount[0] == 1, "后端只打开一次");
+        check(openedCols[0] == 60 && openedRows[0] == 20,
+                "会话以窗口尺寸打开: " + openedCols[0] + "x" + openedRows[0]);
+        check(ts.emulator().getCols() == 60 && ts.emulator().getRows() == 20, "模拟器尺寸同步");
+        check(ts.state() == TerminalBackend.STATE_CONNECTED, "状态=已连接");
+        check(ts.title().contains("核心"), "标题显示已连接: " + ts.title());
+        check(!ts.gotOutput(), "初始未收到输出");
+
+        byte[] hello = "hello\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        cbRef[0].onOutput(hello, hello.length);
+        check(ts.gotOutput(), "收到输出后标记");
+        TerminalEmulator em = ts.emulator();
+        char[] st = new char[60 * 20];
+        short[] sf = new short[60 * 20], sbg = new short[60 * 20], sa = new short[60 * 20];
+        int[] meta = new int[8];
+        synchronized (em) { em.snapshot(0, st, sf, sbg, sa, meta); }
+        check(new String(st, 0, 5).equals("hello"), "首行文本: " + new String(st, 0, 5));
+        check(meta[0] == 0 && meta[1] == 1, "光标到下一行: " + meta[0] + "," + meta[1]);
+
+        // 多行输出 → 产生回滚历史 → 双指滚轮按行回看 / 输入时回到底部
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 45; i++) many.append("line ").append(i).append("\r\n");
+        byte[] mb = many.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        cbRef[0].onOutput(mb, mb.length);
+        check(ts.historySize() >= 20, "回滚历史行数: " + ts.historySize());
+        int hist = ts.historySize();
+        check(ts.scrollByLines(5) && ts.scrollOffset() == 5, "向上滚 5 行: " + ts.scrollOffset());
+        check(ts.scrollByLines(-100) && ts.scrollOffset() == 0, "滚到底部");
+        ts.scrollByLines(4);
+        check(ts.scrollOffset() == 4, "滚动到第 4 行");
+        ts.write("abc");
+        check(ts.scrollOffset() == 0, "输入后回到底部");
+        check(written.contains("abc"), "写入到达后端: " + written);
+        ts.arrow(0);
+        ts.arrow(2);
+        check(written.contains("\u001b[A") && written.contains("\u001b[D"), "方向键转义序列");
+        check(ts.scrollByLines(99999) && ts.scrollOffset() == hist, "最多滚到历史顶部");
+
+        // 窗口尺寸变化（键盘展开 / 收起）→ 模拟器与后端同步 resize
+        ts.ensureLayout(80, 24);
+        check(openedCount[0] == 1, "尺寸变化不重开会话");
+        check(resizedCols[0] == 80 && resizedRows[0] == 24, "resize 转发后端: " + resizedCols[0] + "x" + resizedRows[0]);
+        check(em.getCols() == 80 && em.getRows() == 24, "模拟器 resize");
+
+        ts.close();
+        check(closed[0], "关闭会话");
+
+        // 连接失败：状态与标题
+        TerminalSession bad = new TerminalSession(() -> new TerminalBackend() {
+            @Override public void open(int c, int r, Callback cb) {
+                cb.onState(STATE_ERROR, "核心尚未安装 Ubuntu 24.04 rootfs");
+            }
+            @Override public void write(byte[] d) {}
+            @Override public void resize(int c, int r) {}
+            @Override public void close() {}
+        }, null);
+        bad.ensureLayout(60, 20);
+        check(bad.state() == TerminalBackend.STATE_ERROR, "错误状态");
+        check(bad.statusMessage().contains("rootfs"), "错误原因可见: " + bad.statusMessage());
+        check(bad.title().contains("未连接"), "错误标题: " + bad.title());
+
+        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话）");
         else System.out.println("DesktopCoreTest FAILED: " + fails);
         if (fails > 0) System.exit(1);
     }

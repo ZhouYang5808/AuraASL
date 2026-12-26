@@ -150,7 +150,8 @@ if command -v javac >/dev/null 2>&1; then
   DMAIN="desktop/src/main/java/com/AuraASL/desktop"
   javac -encoding UTF-8 -nowarn -d /tmp/auraasl_deskprev/classes -sourcepath "$DSRC:$DMAIN" \
         "$DSRC/com/auraasl/preview/PreviewMain.java" \
-        "$DMAIN/KeyboardLayout.java" "$DMAIN/TextBuffer.java" "$DMAIN/MiniShell.java" \
+        "$DMAIN/KeyboardLayout.java" "$DMAIN/TextBuffer.java" \
+        "$DMAIN/TerminalEmulator.java" "$DMAIN/TerminalBackend.java" "$DMAIN/TerminalSession.java" \
         "$DMAIN/Ui.java" "$DMAIN/Icons.java" "$DMAIN/Wallpaper.java" \
         "$DMAIN/SplitKeyboard.java" "$DMAIN/DeskWindows.java" "$DMAIN/DesktopView.java"
   java -Djava.awt.headless=true -cp /tmp/auraasl_deskprev/classes \

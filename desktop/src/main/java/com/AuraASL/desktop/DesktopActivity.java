@@ -17,7 +17,7 @@ public class DesktopActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        view = new DesktopView(this);
+        view = new DesktopView(this, new CoreTerminalBackend.Factory(getApplicationContext()));
         setContentView(view);
         applyImmersive();
     }
@@ -43,6 +43,12 @@ public class DesktopActivity extends Activity {
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (view != null) view.shutdown();
+        super.onDestroy();
     }
 
     @Override

@@ -26,6 +26,8 @@ public final class PreviewMain {
         Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bm);
         v.shimDraw(c);
+        // 再画一帧：首帧可能刚打开会话 / 状态变化，和真机上 invalidate 后的稳定画面一致
+        v.shimDraw(c);
         ImageIO.write(bm.img, "png", out);
         System.out.println("wrote " + out + " (" + w + "x" + h + ")");
     }
@@ -108,7 +110,7 @@ public final class PreviewMain {
 
         // ---------- 2400x1080 @3x（800x360dp） ----------
         setupGeometry(3f, 2400, 1080);
-        DesktopView v = new DesktopView(new Context(d));
+        DesktopView v = new DesktopView(new Context(d), FakeTerminalBackend.factory());
         v.shimResize(W, H);
         render(v, W, H, new File(dir, "01-desktop.png"));
 
@@ -136,8 +138,8 @@ public final class PreviewMain {
         render(v, W, H, new File(dir, "06-closed.png"));
 
         // 拖动窗口标题栏
-        float wx = W / 2f, wy = topBarH + (H - topBarH) / 2f - 130f * d;
-        drag(v, wx, wy - 140f, wx - 260f, wy + 10f);
+        float wx = W / 2f, wy = topBarH + 30f * d; // 落在终端窗口标题栏中部
+        drag(v, wx, wy, wx - 260f, wy + 60f);
         render(v, W, H, new File(dir, "07-dragged.png"));
 
         // 概览（活动）
@@ -158,14 +160,14 @@ public final class PreviewMain {
 
         // ---------- 2340x1080 @2.75x ----------
         setupGeometry(2.75f, 2340, 1080);
-        DesktopView v2 = new DesktopView(new Context(d));
+        DesktopView v2 = new DesktopView(new Context(d), FakeTerminalBackend.factory());
         v2.shimResize(W, H);
         tap(v2, btnCx, btnCy);
         render(v2, W, H, new File(dir, "11-2340x1080-kb.png"));
 
         // ---------- 新交互：长按拖动桌面图标 ----------
         setupGeometry(3f, 2400, 1080);
-        DesktopView v3 = new DesktopView(new Context(d));
+        DesktopView v3 = new DesktopView(new Context(d), FakeTerminalBackend.factory());
         v3.shimResize(W, H);
         float iconCx = 10f * d + 56f * d + 36f * d;
         float iconCy = topBarH + 28f * d;
@@ -173,7 +175,7 @@ public final class PreviewMain {
         render(v3, W, H, new File(dir, "12-icon-dragged.png"));
 
         // ---------- 新交互：双指滚轮（终端历史） ----------
-        DesktopView v4 = new DesktopView(new Context(d));
+        DesktopView v4 = new DesktopView(new Context(d), FakeTerminalBackend.factory());
         v4.shimResize(W, H);
         tap(v4, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
         tap(v4, btnCx, btnCy);                                        // 分体键盘

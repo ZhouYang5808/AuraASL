@@ -50,6 +50,7 @@ public final class DesktopView extends View {
     private final Ui ui;
     private final SplitKeyboard kb;
     private final DeskWindows wins;
+    private final TerminalBackend.Factory terminalFactory;
 
     private Bitmap wallpaper;
     private float W, H, topBarH;
@@ -115,8 +116,9 @@ public final class DesktopView extends View {
         }
     };
 
-    public DesktopView(Context ctx) {
+    public DesktopView(Context ctx, TerminalBackend.Factory terminalFactory) {
         super(ctx);
+        this.terminalFactory = terminalFactory;
         d = getResources().getDisplayMetrics().density;
         ui = new Ui(d);
         topBarH = 38f * d;
@@ -143,7 +145,8 @@ public final class DesktopView extends View {
             @Override public boolean keyboardOpen() { return kb.isOpen(); }
             @Override public float keyboardTop() { return kb.panelTop(); }
             @Override public float leftInset() { return dockX + dockW; }
-        });
+            @Override public void redraw() { postInvalidate(); }
+        }, terminalFactory);
 
         setFocusable(true);
         setClickable(true);
@@ -273,8 +276,8 @@ public final class DesktopView extends View {
     // ---------------- 键盘事件 ----------------
 
     private void handleCtrl(char c) {
-        if (c == 'c') wins.interrupt();
-        else if (c == 'l') wins.clearScreen();
+        // Ctrl 锁存后按下的字母：终端里发控制字节（Ctrl+C / Ctrl+L / Ctrl+D…）
+        wins.controlChar(c);
     }
 
     private void handleFunction(int action) {
@@ -296,6 +299,7 @@ public final class DesktopView extends View {
                 break;
             case KeyboardLayout.ACT_ESC:
                 if (overviewOpen) overviewOpen = false;
+                else wins.sendEsc();
                 break;
             case KeyboardLayout.ACT_LEFT:
             case KeyboardLayout.ACT_RIGHT:
@@ -624,6 +628,11 @@ public final class DesktopView extends View {
         hintText = text;
         hintUntil = SystemClock.uptimeMillis() + 1800;
         invalidate();
+    }
+
+    /** 退出桌面时调用：关掉所有终端会话，释放核心 PTY */
+    void shutdown() {
+        wins.shutdown();
     }
 
     /** 返回键：先关概览 → 收键盘 → 关最上层窗口；都没有返回 false（交给 Activity 退出） */
