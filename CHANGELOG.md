@@ -2,13 +2,25 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.33**（versionCode 33）；图形桌面 **AuraASL 桌面 1.1**（包名 `com.AuraASL.desktop`，1.35 图形化第二步，versionCode 2）
+- 最新版本：核心 / 终端 **1.33**（versionCode 33）；图形桌面 **AuraASL 桌面 1.2**（包名 `com.AuraASL.desktop`，1.36 图形化第三步，versionCode 3）
 - 核心 / 终端构建串：`AuraASL/1.33 (built Dec 26 2026 23:01:20)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.36 — 2026-12-27（图形化 · 第三步：AuraASL 桌面 1.2 终端长按选词 / 复制）
+
+**终端窗口里的文字可以选中复制了：长按选词 → 拖动扩展选区 → 点「复制」进系统剪贴板。**
+
+- **长按选词**：在终端内容区长按约 0.42 秒（与图标长按同一时长）会轻震一下并选中按点所在的**词**（连续的可见字符；`auraasl@auraasl-phone:~$` 这类整段路径/提示符算一个词；点在空白上则选中那一格；宽字符按主格对齐）；手指不抬起直接拖动，选区另一端跟手，支持往上 / 往下跨行并越过起点反向选择；松手后选区保留并浮出操作条。
+- **选区高亮**：半透明橙色（`0x55E95420`）覆盖选中的格子，保留原有文字颜色与 ANSI 背景；选区按「文档行号 + 列」锚定（0 = 最早保留的回滚行），新输出刷新、双指滚轮回滚、键盘展开改变行数都不会让选区漂移错位。
+- **浮动操作条**：「复制」「全选」「取消」三键深色圆角浮条，复制为橙色主按钮；优先浮在选区上方，上方放不下就放到下方，并随选区位置水平居中、限制在窗口内。点「复制」把选区写进系统剪贴板（`ClipboardManager` / `ClipData.newPlainText`）并在屏幕下方提示「已复制 N 个字符」；点「全选」选中整段终端内容（含 3000 行回滚，复制时自动去掉首尾空行）；点「取消」、点别处或按返回键都会清除选区。
+- **文本拼装细节**：按行拼接，去掉每行行尾空格、跳过宽字符占位格（CJK 不重复/不乱码）、去掉整体首尾空行，保留行首缩进；区内的配色、反显、隐藏等属性不影响取字。
+- **模拟器接口**：`TerminalEmulator` 新增 `copyDocLine(doc, cols, out)` 与 `docCharAt(doc, col)`，统一按文档行号读取历史缓冲与当前屏幕（备用屏同样适用）。
+- **版本与产物**：桌面 **1.2**（versionCode 3，包名不变 `com.AuraASL.desktop`），核心 / 终端仍为 1.33；三个 APK 同签名（`9a3c4075…07252c`）可覆盖安装；`dist/auraasl-desktop-1.2.apk` 约 75 KB（含 arm64 native 与签名块）。
+- **测试**：`DesktopCoreTest` 增加文档行读取校验（回滚首行 / 屏幕首行与快照一致 / 越界补空格）；`tools/desktoppreview/` 新增长按选词、拖动跨行扩展、复制（校验剪贴板内容为 `hello auraasl\nauraasl@auraasl-p`）、全选（校验整段 82 字符并去行尾空格）、取消五张效果图，`dist/desktop-preview/` 同步 19 张。
 
 ## 1.35 — 2026-12-27（图形化 · 第二步：AuraASL 桌面 1.1 终端接入核心 PTY）
 

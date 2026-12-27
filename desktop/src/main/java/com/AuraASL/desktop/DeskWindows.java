@@ -29,6 +29,12 @@ final class DeskWindows {
     static final int HIT_HEADER = 2;
     static final int HIT_CONTENT = 3;
 
+    // 终端文本选择浮动操作条按钮
+    static final int SEL_BTN_COPY = 0;
+    static final int SEL_BTN_ALL = 1;
+    static final int SEL_BTN_CANCEL = 2;
+    private static final String[] SEL_LABELS = {"复制", "全选", "取消"};
+
     interface Host {
         void toggleKeyboard();
         boolean keyboardOpen();
@@ -38,6 +44,10 @@ final class DeskWindows {
         float leftInset();
         /** 后台线程有新输出 / 状态变化时请求重绘（会转成 postInvalidate） */
         void redraw();
+        /** 复制选中的终端文本到系统剪贴板（并给用户提示） */
+        void copyText(String text);
+        /** 轻提示（剪贴板为空、复制失败等） */
+        void hint(String text);
     }
 
     static final class Win {
@@ -59,6 +69,39 @@ final class DeskWindows {
         float scrollY;
         float maxScrollPx;
         boolean followCaret = true;    // 编辑器：输入时跟随光标
+
+        // 终端文本选择：按文档行号（0 = 最早保留的回滚行）+ 列锚定
+        boolean selActive;
+        boolean selDragging;
+        int selWordRow, selWordC0, selWordC1;   // 长按选中的词（含首尾两列）
+        int selDragRow, selDragCol;             // 拖动端点所在的格
+        // 最近一次绘制时的终端布局（触摸命中 / 高亮 / 操作条定位都按它换算）
+        float termLeft, termTop, termCellW, termCellH;
+        int termRows, termCols, termDocBase;
+        // 选区浮条
+        boolean selBarShown;
+        float selBarX, selBarY, selBarW, selBarH;
+        final float[] selBtnL = new float[3], selBtnR = new float[3];
+
+        int selStartRow() {
+            return selWordRow != selDragRow ? Math.min(selWordRow, selDragRow) : selWordRow;
+        }
+
+        int selStartCol() {
+            if (selWordRow < selDragRow) return selWordC0;
+            if (selWordRow > selDragRow) return selDragCol;
+            return Math.min(selWordC0, selDragCol);
+        }
+
+        int selEndRow() {
+            return selWordRow != selDragRow ? Math.max(selWordRow, selDragRow) : selWordRow;
+        }
+
+        int selEndCol() {
+            if (selWordRow < selDragRow) return selDragCol;
+            if (selWordRow > selDragRow) return selWordC1;
+            return Math.max(selWordC1, selDragCol);
+        }
 
         // 键盘弹出时的“可见条带”适配
         boolean fitted;
@@ -263,6 +306,176 @@ final class DeskWindows {
         int hist = w.term.historySize();
         w.maxScrollPx = hist * w.cellH;
         w.scrollY = (hist - w.term.scrollOffset()) * w.cellH;
+    }
+
+    // ---------------- 终端文本选择 ----------------
+
+    boolean hasSelection() {
+        for (Win w : wins) if (w.selActive) return true;
+        return false;
+    }
+
+    void clearSelections() {
+        for (Win w : wins) {
+            w.selActive = false;
+            w.selDragging = false;
+            w.selBarShown = false;
+        }
+    }
+
+    private void clearSelection(Win w) {
+        if (w == null) return;
+        w.selActive = false;
+        w.selDragging = false;
+        w.selBarShown = false;
+    }
+
+    boolean canSelect(Win w) {
+        return w != null && w.app == APP_TERMINAL && w.term != null
+                && w.termCols > 0 && w.termRows > 0 && w.termCellW > 0f && w.termCellH > 0f;
+    }
+
+    /** 长按终端内容：选中按点所在的词（落在空白上就是那一格），随后可拖动扩展 */
+    boolean beginTermSelection(Win w, float x, float y) {
+        if (!canSelect(w)) return false;
+        int row = (int) ((y - w.termTop) / w.termCellH);
+        int col = (int) ((x - w.termLeft) / w.termCellW);
+        row = Math.max(0, Math.min(w.termRows - 1, row));
+        col = Math.max(0, Math.min(w.termCols - 1, col));
+        int doc = w.termDocBase + row;
+        TerminalEmulator e = w.term.emulator();
+        char[] line = new char[w.termCols];
+        synchronized (e) {
+            e.copyDocLine(doc, w.termCols, line);
+        }
+        if (col > 0 && line[col] == 0) col--;   // 宽字符占位格 → 主格
+        int c0 = col, c1 = col;
+        if (line[col] != ' ') {
+            while (c0 > 0 && line[c0 - 1] != ' ') c0--;
+            while (c1 + 1 < w.termCols && line[c1 + 1] != ' ') c1++;
+        }
+        w.selWordRow = doc;
+        w.selWordC0 = c0;
+        w.selWordC1 = c1;
+        w.selDragRow = doc;
+        w.selDragCol = col;
+        w.selActive = true;
+        w.selDragging = true;
+        w.selBarShown = false;
+        return true;
+    }
+
+    /** 选中状态下拖动：端点跟到手指所在格（按文档行列存，滚动与刷新不影响选区） */
+    void updateTermSelection(Win w, float x, float y) {
+        if (w == null || !w.selActive || !w.selDragging || w.term == null) return;
+        if (w.termCols <= 0 || w.termRows <= 0 || w.termCellW <= 0f || w.termCellH <= 0f) return;
+        int row = (int) ((y - w.termTop) / w.termCellH);
+        int col = (int) ((x - w.termLeft) / w.termCellW);
+        row = Math.max(0, Math.min(w.termRows - 1, row));
+        col = Math.max(0, Math.min(w.termCols - 1, col));
+        int doc = w.termDocBase + row;
+        TerminalEmulator e = w.term.emulator();
+        char ch;
+        synchronized (e) {
+            ch = e.docCharAt(doc, col);
+        }
+        if (ch == 0 && col > 0) col--;
+        if (doc == w.selDragRow && col == w.selDragCol) return;
+        w.selDragRow = doc;
+        w.selDragCol = col;
+    }
+
+    void endTermSelection(Win w) {
+        if (w != null) w.selDragging = false;
+    }
+
+    Win selectionBarWinAt(float x, float y) {
+        for (int i = wins.size() - 1; i >= 0; i--) {
+            Win w = wins.get(i);
+            if (!w.selActive || !w.selBarShown) continue;
+            if (x < w.selBarX || x > w.selBarX + w.selBarW
+                    || y < w.selBarY || y > w.selBarY + w.selBarH) continue;
+            Hit h = hitTest(x, y);
+            if (h == null || h.win != w) continue;
+            return w;
+        }
+        return null;
+    }
+
+    int selectionBarButtonAt(Win w, float x, float y) {
+        if (w == null || !w.selBarShown) return -1;
+        for (int b = 0; b < 3; b++) {
+            if (x >= w.selBtnL[b] && x <= w.selBtnR[b]) return b;
+        }
+        return -1;
+    }
+
+    void selectionAction(Win w, int btn) {
+        if (w == null || !w.selActive) return;
+        if (btn == SEL_BTN_COPY) {
+            String text = selectedText(w);
+            if (text.isEmpty()) host.hint("没有可复制的文本");
+            else host.copyText(text);
+        } else if (btn == SEL_BTN_ALL) {
+            selectAll(w);
+        } else {
+            clearSelection(w);
+        }
+    }
+
+    private void selectAll(Win w) {
+        if (w == null || w.term == null) return;
+        TerminalEmulator e = w.term.emulator();
+        int hist, rows, cols;
+        synchronized (e) {
+            hist = e.historySize();
+            rows = e.getRows();
+            cols = e.getCols();
+        }
+        int useCols = Math.max(cols, w.termCols);
+        w.selActive = true;
+        w.selDragging = false;
+        w.selWordRow = 0;
+        w.selWordC0 = 0;
+        w.selWordC1 = 0;
+        w.selDragRow = Math.max(0, hist + rows - 1);
+        w.selDragCol = Math.max(0, useCols - 1);
+    }
+
+    /** 把选区拼成文本：行尾去空格、跳过宽字符占位、去掉整体首尾空行 */
+    private String selectedText(Win w) {
+        if (w == null || !w.selActive || w.term == null) return "";
+        int sr = w.selStartRow(), sc = w.selStartCol();
+        int er = w.selEndRow(), ec = w.selEndCol();
+        TerminalEmulator e = w.term.emulator();
+        StringBuilder sb = new StringBuilder();
+        synchronized (e) {
+            int hist = e.historySize();
+            int total = hist + e.getRows();
+            int cols = Math.max(e.getCols(), w.termCols);
+            if (total <= 0 || cols <= 0) return "";
+            if (sr < 0) { sr = 0; sc = 0; }
+            if (er >= total) { er = total - 1; ec = cols - 1; }
+            if (er < sr) return "";
+            char[] line = new char[cols];
+            for (int doc = sr; doc <= er; doc++) {
+                e.copyDocLine(doc, cols, line);
+                int from = doc == sr ? Math.max(0, Math.min(cols - 1, sc)) : 0;
+                int to = doc == er ? Math.max(0, Math.min(cols - 1, ec)) : cols - 1;
+                int end = to;
+                while (end >= from && line[end] == ' ') end--;
+                if (sb.length() > 0) sb.append('\n');
+                for (int x = from; x <= end; x++) {
+                    char ch = line[x];
+                    if (ch != 0) sb.append(ch);
+                }
+            }
+        }
+        String s = sb.toString();
+        int a = 0, b = s.length();
+        while (a < b && s.charAt(a) == '\n') a++;
+        while (b > a && s.charAt(b - 1) == '\n') b--;
+        return s.substring(a, b);
     }
 
     // ---------------- 文本输入路由 ----------------
@@ -489,6 +702,9 @@ final class DeskWindows {
             c.restore();
         }
 
+        // 终端文本选择浮条（画在窗口内最上层，裁剪在圆角窗口里）
+        if (w.app == APP_TERMINAL && w.selActive) drawSelBar(c, w);
+
         // 滚动条（可滚动时显示，橙色半透明小条）
         if (w.maxScrollPx > 0.5f) {
             float viewH = w.h - hh;
@@ -590,6 +806,14 @@ final class DeskWindows {
         int vcols = Math.min(stride, cols);
         float left0 = x + padX;
         float top0 = y + padY;
+        // 记录本次布局：触摸换算格子、选择高亮与浮条定位都用它
+        w.termLeft = left0;
+        w.termTop = top0;
+        w.termCellW = cellW;
+        w.termCellH = cellH;
+        w.termRows = vrows;
+        w.termCols = vcols;
+        w.termDocBase = snapMeta[6] - ts.scrollOffset();
 
         // 先铺网格底色（含 ANSI 显式背景 / 反显）
         for (int r = 0; r < vrows; r++) {
@@ -600,6 +824,25 @@ final class DeskWindows {
         for (int r = 0; r < vrows; r++) {
             drawTermRowText(c, r, top0 + r * cellH - fm.ascent, snapText, snapFg, snapBg, snapAttr,
                     r * stride, vcols, left0, cellW, cellH);
+        }
+
+        // 文本选择高亮：半透明橙色盖在选中格上（文字仍可见）
+        if (w.selActive) {
+            int sr = w.selStartRow(), sc = w.selStartCol();
+            int er = w.selEndRow(), ec = w.selEndCol();
+            termBg.setStyle(Paint.Style.FILL);
+            termBg.setColor(0x55E95420);
+            for (int r = 0; r < vrows; r++) {
+                int doc = w.termDocBase + r;
+                if (doc < sr || doc > er) continue;
+                int from = doc == sr ? sc : 0;
+                int to = doc == er ? ec : vcols - 1;
+                if (from < 0) from = 0;
+                if (to >= vcols) to = vcols - 1;
+                if (from > to) continue;
+                c.drawRect(left0 + from * cellW, top0 + r * cellH,
+                        left0 + (to + 1) * cellW, top0 + (r + 1) * cellH, termBg);
+            }
         }
 
         // 光标：在底部（未回滚）且不是备用屏时显示橙色块状光标
@@ -636,6 +879,78 @@ final class DeskWindows {
                     ly += cellH;
                 }
             }
+        }
+    }
+
+    /** 终端文本选择的浮动操作条：复制 / 全选 / 取消（优先浮在选区上方，放不下就放下方） */
+    private void drawSelBar(Canvas c, Win w) {
+        if (!w.selActive || w.termCellW <= 0f || w.termCellH <= 0f || w.termRows <= 0) {
+            w.selBarShown = false;
+            return;
+        }
+        int sr = w.selStartRow(), er = w.selEndRow();
+        int r0 = sr - w.termDocBase, r1 = er - w.termDocBase;
+        if (r1 < 0 || r0 >= w.termRows) {
+            w.selBarShown = false;
+            return;
+        }
+        int vr0 = Math.max(0, Math.min(w.termRows - 1, r0));
+        int vr1 = Math.max(0, Math.min(w.termRows - 1, r1));
+        Ui u = ui;
+        float barH = 34f * d;
+        float pad = 4f * d;
+        u.setText(u.t, 12.5f * d, 0xFFFFFFFF, true);
+        float[] bw = new float[3];
+        float total = pad * 2f;
+        for (int i = 0; i < 3; i++) {
+            bw[i] = u.t.measureText(SEL_LABELS[i]) + 26f * d;
+            total += bw[i];
+        }
+        float barW = total;
+
+        float minY = w.y + headerH() + 6f * d;
+        float maxY = w.y + w.h - barH - 6f * d;
+        float above = w.termTop + vr0 * w.termCellH - barH - 8f * d;
+        float below = w.termTop + (vr1 + 1) * w.termCellH + 8f * d;
+        boolean placeAbove = above >= minY;
+        float by;
+        if (placeAbove) by = above;
+        else if (below <= maxY) by = below;
+        else by = Math.max(minY, Math.min(maxY, above));
+
+        int from = (vr0 == r0) ? w.selStartCol() : 0;
+        int to = (sr == er) ? w.selEndCol() : w.termCols - 1;
+        if (from < 0) from = 0;
+        if (to >= w.termCols) to = w.termCols - 1;
+        if (to < from) to = from;
+        float cx = w.termLeft + (from + to + 1) / 2f * w.termCellW;
+        float padX = 8f * d;
+        float minX = w.x + padX, maxX = w.x + w.w - padX - barW;
+        float bx = maxX >= minX ? Ui.clamp(cx - barW / 2f, minX, maxX) : minX;
+
+        w.selBarX = bx;
+        w.selBarY = by;
+        w.selBarW = barW;
+        w.selBarH = barH;
+        w.selBarShown = true;
+        float cur = bx + pad;
+        for (int i = 0; i < 3; i++) {
+            w.selBtnL[i] = cur;
+            w.selBtnR[i] = cur + bw[i];
+            cur += bw[i];
+        }
+
+        u.fillRound(c, bx, by, bx + barW, by + barH, 11f * d, 0xF224242A);
+        u.strokeRound(c, bx, by, bx + barW, by + barH, 11f * d, 1f * d, 0x40FFFFFF);
+        for (int i = 0; i < 3; i++) {
+            float l = w.selBtnL[i], r = w.selBtnR[i];
+            if (i == SEL_BTN_COPY) {
+                u.fillRound(c, l + 2f * d, by + 5f * d, r - 2f * d, by + barH - 5f * d, 7f * d, Ui.ORANGE);
+                u.setText(u.t, 12.5f * d, 0xFFFFFFFF, true);
+            } else {
+                u.setText(u.t, 12.5f * d, 0xFFECECEF, false);
+            }
+            u.textC(c, SEL_LABELS[i], (l + r) / 2f, by + barH / 2f, u.t);
         }
     }
 
@@ -850,9 +1165,9 @@ final class DeskWindows {
 
     private static final String[][] SETTINGS_ROWS = {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
-            {"输入", "直接点按 · 长按拖图标 · 双指滚动"},
+            {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.1 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.2 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {
@@ -904,12 +1219,12 @@ final class DeskWindows {
         u.setText(u.t, 18f * d, 0xFF2E3436, true);
         u.textC(c, "AuraASL 桌面", cx, y + 78f * d, u.t);
         u.setText(u.t, 11.5f * d, 0xFF6E7478, false);
-        u.textC(c, "版本 1.1 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
+        u.textC(c, "版本 1.2 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
 
         String[] info = {
                 "包名　com.AuraASL.desktop",
                 "终端　连接 AuraASL 核心 PTY（真实 bash）",
-                "输入　直接触控 + 双指滚轮 + 分体键盘",
+                "交互　直接触控 · 长按选词复制 · 双指滚轮",
                 "实现　纯 Canvas 自绘，零 UI 三方库",
         };
         u.setText(u.t, 11.5f * d, 0xFF4F555A, false);

@@ -3,6 +3,8 @@ package com.auraasl.preview;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.view.MotionEvent;
 
 import com.AuraASL.desktop.DesktopView;
@@ -91,6 +93,34 @@ public final class PreviewMain {
             KeyboardLayout.Key k = keyFor(kl, ch);
             tap(v, k.x + k.w / 2f, k.y + k.h / 2f);
         }
+    }
+
+    /** 只重绘不落盘：让视图按最新几何算一遍布局（长按选择前刷新命中所用的格子坐标） */
+    static void pump(DesktopView v) {
+        Bitmap bm = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bm);
+        v.shimDraw(c);
+        v.shimDraw(c);
+    }
+
+    static void longPress(DesktopView v, float x, float y) throws Exception {
+        v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_DOWN, x, y));
+        Thread.sleep(480);
+        v.shimRunPending(); // 触发长按回调：选中终端词
+        v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_UP, x, y));
+    }
+
+    static void longPressSelect(DesktopView v, float x0, float y0, float x1, float y1) throws Exception {
+        v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_DOWN, x0, y0));
+        Thread.sleep(480);
+        v.shimRunPending(); // 长按选中词
+        int steps = 12;
+        for (int i = 1; i <= steps; i++) {
+            float t = i / (float) steps;
+            v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_MOVE,
+                    x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+        }
+        v.onTouchEvent(MotionEvent.obtain(MotionEvent.ACTION_UP, x1, y1));
     }
 
     static void setupGeometry(float density, int w, int h) {
@@ -185,6 +215,80 @@ public final class PreviewMain {
         render(v4, W, H, new File(dir, "13-terminal-filled.png"));
         twoFingerScroll(v4, W / 2f - 70f, W / 2f + 70f, 500f, 740f);
         render(v4, W, H, new File(dir, "14-terminal-scrolled.png"));
+
+        // ---------- 新交互：长按选择终端文本 → 拖动扩展 → 复制 ----------
+        setupGeometry(3f, 2400, 1080);
+        Context ctx5 = new Context(d);
+        DesktopView v5 = new DesktopView(ctx5, FakeTerminalBackend.factory());
+        v5.shimResize(W, H);
+        tap(v5, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
+        tap(v5, btnCx, btnCy);                                         // 分体键盘
+        type(v5, kl, "echo hello auraasl\n");
+        tap(v5, btnCx, btnCy);                                         // 收起，恢复窗口几何
+        pump(v5);
+
+        // 复算终端窗口几何（第一个窗口，与 DeskWindows.open 一致）
+        float ww5 = Math.min(W * 0.58f, 600f * d);
+        float wh5 = Math.min(H * 0.72f, 430f * d);
+        float areaL5 = 84f * d, areaT5 = topBarH + 8f * d, areaR5 = W - 12f * d, areaB5 = H - 12f * d;
+        float cx5 = (areaL5 + areaR5) / 2f, cy5 = (areaT5 + areaB5) / 2f;
+        float twx = cx5 - ww5 / 2f - 18f * d;
+        float twy = cy5 - wh5 / 2f - 14f * d;
+        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tp.setTypeface(Typeface.MONOSPACE);
+        tp.setTextSize(12.5f * d);
+        Paint.FontMetrics tfm = tp.getFontMetrics();
+        float cw5 = tp.measureText("M");
+        float ch5 = (float) Math.ceil(tfm.descent - tfm.ascent + tfm.leading);
+        float l5 = twx + 10f * d;
+        float t5 = twy + 36f * d + 7f * d;
+
+        // 长按第 1 行 "hello auraasl" 里的 "hello" → 选中整个词
+        float hx = l5 + 2.5f * cw5, hy = t5 + 1.5f * ch5;
+        longPress(v5, hx, hy);
+        render(v5, W, H, new File(dir, "15-select-word.png"));
+
+        // 再长按后拖到第 2 行提示符中段：选区跨行扩展
+        float dx1 = l5 + 16.5f * cw5, dy1 = t5 + 2.5f * ch5;
+        longPressSelect(v5, hx, hy, dx1, dy1);
+        render(v5, W, H, new File(dir, "16-select-drag.png"));
+
+        // 点操作条上的「复制」：选区整体复制到剪贴板，底部弹出提示
+        Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sp.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        sp.setTextSize(12.5f * d);
+        String[] labels = {"复制", "全选", "取消"};
+        float[] bw = new float[3];
+        float total = 8f * d;
+        for (int i = 0; i < 3; i++) {
+            bw[i] = sp.measureText(labels[i]) + 26f * d;
+            total += bw[i];
+        }
+        int cols5 = Math.max(10, (int) ((ww5 - 10f * d - 10f * d) / cw5));
+        float anchorCx = l5 + (0 + (cols5 - 1) + 1) / 2f * cw5;
+        float padX = 8f * d;
+        float minX = twx + padX, maxX = twx + ww5 - padX - total;
+        float bx = maxX >= minX ? Math.max(minX, Math.min(maxX, anchorCx - total / 2f)) : minX;
+        float by = t5 + 3f * ch5 + 8f * d;
+        float copyCx = bx + 4f * d + bw[0] / 2f;
+        float copyCy = by + 17f * d;
+        tap(v5, copyCx, copyCy);
+        render(v5, W, H, new File(dir, "17-copied.png"));
+        System.out.println("clipboard=[" + ctx5.shimClipboard().shimText() + "]");
+
+        // 点「全选」→ 浮条移到选区上方；再点「复制」应拿到整段内容
+        float allCx = bx + 4f * d + bw[0] + bw[1] / 2f;
+        tap(v5, allCx, copyCy);
+        render(v5, W, H, new File(dir, "18-select-all.png"));
+        float bxAll = Math.max(minX, Math.min(maxX, l5 + cols5 / 2f * cw5 - total / 2f));
+        float byAll = twy + 42f * d;
+        float copyCx2 = bxAll + 4f * d + bw[0] / 2f;
+        float cancelCx = bxAll + 4f * d + bw[0] + bw[1] + bw[2] / 2f;
+        tap(v5, copyCx2, byAll + 17f * d);
+        System.out.println("clipboard-all-len=" + ctx5.shimClipboard().shimText().length()
+                + " text=[" + ctx5.shimClipboard().shimText() + "]");
+        tap(v5, cancelCx, byAll + 17f * d);
+        render(v5, W, H, new File(dir, "19-selection-cancelled.png"));
 
         System.out.println("preview done");
     }

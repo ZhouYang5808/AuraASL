@@ -164,6 +164,31 @@ public final class DesktopCoreTest {
         check(written.contains("\u001b[A") && written.contains("\u001b[D"), "方向键转义序列");
         check(ts.scrollByLines(99999) && ts.scrollOffset() == hist, "最多滚到历史顶部");
 
+        // 文本选择用：按文档行号读回滚行 / 当前屏幕行
+        char[] dl = new char[60];
+        synchronized (em) {
+            em.copyDocLine(0, 60, dl);
+            check(new String(dl, 0, 5).equals("hello"), "文档首行=hello: " + new String(dl, 0, 8));
+            check(em.docCharAt(0, 1) == 'e', "docCharAt(0,1)=e");
+            int last = em.historySize() + em.getRows() - 1;
+            em.copyDocLine(last, 60, dl);
+            check(new String(dl, 0, 5).equals("     "), "屏幕末行空白: [" + new String(dl, 0, 5) + "]");
+            em.copyDocLine(99999, 60, dl);
+            check(new String(dl, 0, 5).equals("     "), "越界文档行补空格");
+            check(em.docCharAt(-1, 0) == ' ' && em.docCharAt(0, -1) == ' ', "越界返回空格");
+            // 文档行号与回滚偏移无关：historySize() 起就是屏幕第 0 行
+            int hist2 = em.historySize();
+            char[] row = new char[60];
+            em.copyDocLine(hist2, 60, row);
+            char[] snapRow = new char[60];
+            char[] st2 = new char[60 * 24];
+            short[] sf2 = new short[60 * 24], sb2 = new short[60 * 24], sa2 = new short[60 * 24];
+            int[] meta2 = new int[8];
+            em.snapshot(0, st2, sf2, sb2, sa2, meta2);
+            System.arraycopy(st2, 0, snapRow, 0, 60);
+            check(java.util.Arrays.equals(row, snapRow), "文档行 hist 与屏幕第 0 行一致");
+        }
+
         // 窗口尺寸变化（键盘展开 / 收起）→ 模拟器与后端同步 resize
         ts.ensureLayout(80, 24);
         check(openedCount[0] == 1, "尺寸变化不重开会话");

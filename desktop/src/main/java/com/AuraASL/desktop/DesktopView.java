@@ -1,5 +1,7 @@
 package com.AuraASL.desktop;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -40,6 +42,7 @@ public final class DesktopView extends View {
     private static final int G_DESK_ICON = 7;
     private static final int G_OVERVIEW_ICON = 8;
     private static final int G_OVERVIEW_BG = 9;
+    private static final int G_SEL_BTN = 10;
 
     private static final long LONG_PRESS_MS = 420;
 
@@ -84,13 +87,23 @@ public final class DesktopView extends View {
     private int scrollPtr1 = -1, scrollPtr2 = -1;
     private float scrollLastAvgY;
 
+    // 终端文本选择：长按选中词后单指拖动扩展选区
+    private boolean termSelectDrag;
+
     private final Runnable longPressTask = new Runnable() {
         @Override public void run() {
-            if (activePtr != -1 && !moved && !iconDragging && gType == G_DESK_ICON && gIndex >= 0) {
+            if (activePtr == -1 || moved || iconDragging || termSelectDrag) return;
+            if (gType == G_DESK_ICON && gIndex >= 0) {
                 iconDragging = true;
                 iconDragIdx = gIndex;
                 iconGrabDX = iconX[gIndex] - downX;
                 iconGrabDY = iconY[gIndex] - downY;
+                performHapticFeedback(0);
+                invalidate();
+            } else if (gType == G_WIN_CONTENT && gWin != null
+                    && wins.beginTermSelection(gWin, downX, downY)) {
+                // 长按终端内容：选中按点所在的词，随后手指拖动扩展选区
+                termSelectDrag = true;
                 performHapticFeedback(0);
                 invalidate();
             }
@@ -146,6 +159,16 @@ public final class DesktopView extends View {
             @Override public float keyboardTop() { return kb.panelTop(); }
             @Override public float leftInset() { return dockX + dockW; }
             @Override public void redraw() { postInvalidate(); }
+            @Override public void copyText(String text) {
+                try {
+                    ClipboardManager cm = (ClipboardManager) DesktopView.this.getContext()
+                            .getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("AuraASL 终端", text));
+                } catch (Throwable ignored) {
+                }
+                showHint("已复制 " + text.length() + " 个字符");
+            }
+            @Override public void hint(String text) { showHint(text); }
         }, terminalFactory);
 
         setFocusable(true);
@@ -368,8 +391,10 @@ public final class DesktopView extends View {
                     dragging = false;
                     iconDragging = false;
                     iconDragIdx = -1;
+                    termSelectDrag = false;
                     beginGesture(x, y);
-                    if (gType == G_DESK_ICON) {
+                    if (gType == G_DESK_ICON
+                            || (gType == G_WIN_CONTENT && wins.canSelect(gWin))) {
                         removeCallbacks(longPressTask);
                         postDelayed(longPressTask, LONG_PRESS_MS);
                     }
@@ -403,6 +428,13 @@ public final class DesktopView extends View {
                     if (kbPtrs.get(id)) {
                         if (kb.isOpen()) kb.pointerMove(id, x, y);
                     } else if (id == activePtr) {
+                        if (termSelectDrag) {
+                            // 选区拖动：端点跟手（不触发窗口拖动 / 点击）
+                            wins.updateTermSelection(gWin, x, y);
+                            lastX = x;
+                            lastY = y;
+                            continue;
+                        }
                         float dx = x - lastX, dy = y - lastY;
                         if (iconDragging && iconDragIdx >= 0) {
                             // 长按后图标跟手移动（限制在 Dock 右侧的桌面区域内）
@@ -454,6 +486,16 @@ public final class DesktopView extends View {
                 }
                 if (id == activePtr) {
                     removeCallbacks(longPressTask);
+                    if (termSelectDrag) {
+                        termSelectDrag = false;
+                        wins.endTermSelection(gWin);
+                        activePtr = -1;
+                        dragging = false;
+                        gType = G_NONE;
+                        gWin = null;
+                        invalidate();
+                        return true;
+                    }
                     if (iconDragging) {
                         int di = iconDragIdx;
                         iconDragging = false;
@@ -484,6 +526,8 @@ public final class DesktopView extends View {
                 dragging = false;
                 iconDragging = false;
                 iconDragIdx = -1;
+                termSelectDrag = false;
+                wins.endTermSelection(gWin);
                 gType = G_NONE;
                 gWin = null;
                 invalidate();
@@ -495,6 +539,8 @@ public final class DesktopView extends View {
 
     private void enterScrollMode(int secondId, float secondY) {
         removeCallbacks(longPressTask);
+        termSelectDrag = false;
+        wins.endTermSelection(gWin);
         if (iconDragging) {
             saveIconPositions();
             iconDragging = false;
@@ -526,6 +572,17 @@ public final class DesktopView extends View {
             }
             return;
         }
+        // 终端文本选择的浮动操作条（在窗口内容之上）
+        DeskWindows.Win sbw = wins.selectionBarWinAt(x, y);
+        if (sbw != null) {
+            gWin = sbw;
+            gIndex = wins.selectionBarButtonAt(sbw, x, y);
+            gType = gIndex >= 0 ? G_SEL_BTN : G_NONE;
+            return;
+        }
+        // 新的一次点按：先清掉之前的文本选择（长按会在 420ms 后重新选词）
+        wins.clearSelections();
+
         // 顶栏优先（永远在最上层）
         if (kbBtnRect.contains(x, y)) {
             gType = G_KB_BTN;
@@ -606,6 +663,9 @@ public final class DesktopView extends View {
             case G_OVERVIEW_BG:
                 overviewOpen = false;
                 break;
+            case G_SEL_BTN:
+                wins.selectionAction(gWin, gIndex);
+                break;
             default:
                 break;
         }
@@ -639,6 +699,11 @@ public final class DesktopView extends View {
     boolean handleBack() {
         if (overviewOpen) {
             overviewOpen = false;
+            invalidate();
+            return true;
+        }
+        if (wins.hasSelection()) {
+            wins.clearSelections();
             invalidate();
             return true;
         }

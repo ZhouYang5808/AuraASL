@@ -177,6 +177,46 @@ public final class TerminalEmulator {
         return history.get(i);
     }
 
+    /**
+     * 文本选择用：按「文档行号」读取一行（doc = 0 是最早保留的回滚行，
+     * historySize() 起是当前屏幕第 0 行），不足 cols 的位置补空格，宽字符占位格是 0。
+     */
+    public synchronized void copyDocLine(int doc, int cols, char[] out) {
+        if (out == null || cols <= 0) return;
+        int n = Math.min(cols, out.length);
+        java.util.Arrays.fill(out, 0, n, ' ');
+        if (doc < 0) return;
+        int hist = history.size() - histHead;
+        if (doc < hist) {
+            Line l = historyLine(hist - 1 - doc);
+            if (l != null) {
+                int c = Math.min(n, l.text.length);
+                System.arraycopy(l.text, 0, out, 0, c);
+            }
+            return;
+        }
+        int sy = doc - hist;
+        Screen s = cur;
+        if (sy >= 0 && sy < s.rows) {
+            int c = Math.min(n, s.cols);
+            System.arraycopy(s.text, sy * s.cols, out, 0, c);
+        }
+    }
+
+    /** 文本选择用：取文档行 doc、列 col 的字符（越界返回空格） */
+    public synchronized char docCharAt(int doc, int col) {
+        if (doc < 0 || col < 0) return ' ';
+        int hist = history.size() - histHead;
+        if (doc < hist) {
+            Line l = historyLine(hist - 1 - doc);
+            return (l != null && col < l.text.length) ? l.text[col] : ' ';
+        }
+        int sy = doc - hist;
+        Screen s = cur;
+        if (sy < 0 || sy >= s.rows || col >= s.cols) return ' ';
+        return s.text[sy * s.cols + col];
+    }
+
     private void pushHistory(Line l) {
         history.add(l);
         if (history.size() - histHead > MAX_HISTORY) histHead++;
