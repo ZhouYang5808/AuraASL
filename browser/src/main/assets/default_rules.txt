@@ -1,0 +1,38 @@
+# AuraASL 浏览器规则（保存后立即生效）
+#
+# 语法：
+#   rule 名称
+#     match 通配符            * 匹配任意字符，例如 *://example.com/* 或 *://*.doubleclick.net/*
+#     request 头名 = 值       改写请求头；值留空表示删除该请求头
+#     response 头名 = 值      改写响应头；值留空表示删除该响应头
+#     replace 查找 => 替换     对文本响应正文做字面替换（\n 表示换行）
+#     status 404              改写响应状态码
+#     block                   直接拦截，返回 403
+#   end
+#
+# 生效范围：
+#   - 明文 http://   请求与响应（含 POST）由本地代理改写；
+#   - HTTPS GET/HEAD 由 WebView 拦截后重新请求并改写（Cookie 自动回写）；
+#   - HTTPS POST 的请求体与 CONNECT 隧道内容暂不改写，仅能按域名拦截。
+
+rule 示例：给 httpbin 请求加头
+  match *://httpbin.org/*
+  request X-Aura-Client = AuraASL-Browser
+  response X-Aura-Rewritten = 1
+end
+
+rule 示例：改写 httpbin 文本响应
+  match *://httpbin.org/html
+  replace Herman Melville => AuraASL Browser
+  response X-Aura-Body = rewritten
+end
+
+# rule 示例：拦截广告域名（http 请求与 HTTPS CONNECT 阶段都会生效）
+#   match *://*.doubleclick.net/*
+#   block
+# end
+
+# rule 示例：删除某个站点的 CSP 以便注入脚本（按需开启）
+#   match *://example.com/*
+#   response Content-Security-Policy =
+# end

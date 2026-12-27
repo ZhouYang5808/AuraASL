@@ -2,13 +2,41 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.5**（包名 `com.AuraASL.desktop`，1.39 图形化第六步，versionCode 6）
+- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.5**（包名 `com.AuraASL.desktop`，1.39 图形化第六步，versionCode 6）；浏览器 **AuraASL 浏览器 1.0**（包名 `com.AuraASL.browser`，1.40，versionCode 1）
 - 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.40 — 2026-12-27（浏览器 · 第一步：独立 AuraASL 浏览器 1.0，本地代理 + WebView 响应拦截）
+
+**新增独立应用「AuraASL 浏览器」（`com.AuraASL.browser`）：系统 WebView + 进程内本地代理双管齐下——明文 HTTP 改请求头 / 响应头 / 状态码 / 正文，HTTPS GET/HEAD 由 WebView 拦截按正常证书校验重发后改写返回内容；启动时自动把 WebView 指到 `127.0.0.1` 随机端口，规则可在应用内编辑并立即生效。**
+
+- **新模块 `browser/`（独立 APK，包名 `com.AuraASL.browser`，minSdk 26，targetSdk 28，同签名可与其他 AuraASL 应用并列安装）**：依赖 `androidx.webkit:webkit:1.12.1`（首次启用 AndroidX，`gradle.properties` 开启 `android.useAndroidX=true`，`settings.gradle.kts` 加入 `:browser`）；地址栏 / 前进后退 / 刷新 / 规则页 + 全屏 WebView，支持 `http(s)` 外部 Intent 打开链接、搜索词自动走 Bing、深色界面。
+- **规则引擎 `RuleEngine`（纯 Java，宿主机可单测）**：可读文本规则
+  ```
+  rule 名称
+    match *://example.com/*        # 通配符，* 匹配任意字符，不区分大小写
+    request X-Aura = 1            # 改写请求头，值留空删除
+    response X-Aura-Resp = 1      # 改写响应头，值留空删除
+    replace 查找 => 替换           # 文本响应正文替换（支持 \n \t \\）
+    status 404                    # 改写状态码
+    block                         # 直接拦截（403）
+  end
+  ```
+  后出现的规则覆盖同名头；`replace` 按顺序追加；缺少 `match` / 格式错误在保存前报中文行号错误；`block` 优先于其他改写。默认规则 `assets/default_rules.txt` 附带 httpbin 示例（注入 `X-Aura-Client` 请求头、把正文里的 Herman Melville 改成 AuraASL Browser）与注释版广告拦截 / 去 CSP 模板。
+- **进程内本地代理 `LocalProxy`（纯 Java，仅绑定 `127.0.0.1` 随机端口）**：
+  - **明文 HTTP**：解析绝对 URI 请求，支持 `GET/POST/任意方法`；转发前删除 `Proxy-Connection` / `Proxy-Authorization`、注入规则请求头；请求体支持 `Content-Length` 与 `Transfer-Encoding: chunked`（解出后统一按 `Content-Length` 重发，空体也清掉 chunked 避免上游挂起）；响应命中规则时缓冲：gzip / deflate 自动解压后做文本正文替换并移除 `Content-Encoding`、重算 `Content-Length`，改写状态码 / 响应头，`br` 等不支持的编码安全退回原样；未命中正文改写时按原编码流式透传（流式 / chunked 不破坏）。命中 `block` 返回 403「Blocked by AuraASL」。
+  - **HTTPS `CONNECT`**：只做主机级 `block` 判定（命中直接 403，不连接目标），其余建立双向 TCP 隧道透传（不改写隧道内字节，TLS 端到端仍由 WebView 正常校验）；处理 IPv6 `[::1]:443` 目标；连接上限 / 超时 / 大响应均受控。
+  - 运行计数：HTTP / CONNECT / 改写 / 拦截次数，规则页实时显示代理状态与计数。
+- **WebView 自动挂代理 `ProxySetup`**：用 AndroidX `ProxyController.setProxyOverride()` 把本进程 WebView 指到 `http://127.0.0.1:<port>`（不修改系统设置、不影响其他应用）；等待生效回调后再加载首页，6 秒未回调或系统 WebView 不支持 `PROXY_OVERRIDE` 时降级直连（HTTPS 拦截仍可用）并在界面提示。默认不启用 MITM、不信任用户 CA，`network_security_config` 仅信任系统根 CA，`onReceivedSslError` 一律取消并提示，不降低默认 TLS 安全。
+- **HTTPS GET/HEAD 重发改写 `BrowserWebViewClient.shouldInterceptRequest`**：命中规则的 HTTPS GET/HEAD 用应用内 `HttpURLConnection`（`Proxy.NO_PROXY`，系统正常证书校验）重发：合并 WebView 请求头（过滤 `Host/Connection/Content-Length/Transfer-Encoding/Accept-Encoding` 等受限头、缺 UA 时补系统 WebView 默认 UA）、带入 `CookieManager` 的 Cookie 并写回 `Set-Cookie`；响应支持状态码 / 响应头改写、`gzip/deflate` 解码与文本正文替换、重算长度；`block` 直接返回 403 拦截页；超过 4 MB 或异常时返回 `null` 交回 WebView 原样加载；不跟随重定向（交给 WebView，后续跳转目标再次按规则拦截）。
+- **规则管理与生效**：规则页（`RulesActivity`）显示代理状态、监听端口与计数，可编辑整份规则文本；保存时先语法校验，通过后 `SharedPreferences` 持久化并热更新 `LocalProxy` 与拦截层，失败提示行号；支持恢复默认规则。
+- **版本与产物**：`dist/auraasl-browser-1.0.apk`（`com.AuraASL.browser` 1.0，versionCode 1，约 903 KB，同签名 `9a3c4075…07252c` 可与其他应用共存）；`dist/auraasl-browser.apk` 为最新构建副本；核心 / 终端 / 桌面版本不变。`build.sh` 接入 `:browser:assembleDebug|Release` 与宿主单测。
+- **测试**：新增 `tools/browsertest/`（`BrowserHostTest`，已接入 `build.sh`，58 项断言）：规则解析 / 合并 / 覆盖 / 删除头 / 空值 / 校验错误，gzip 解码与正文替换，真实回环 `HttpServer` + `LocalProxy` 覆盖 GET 改请求头 / 响应头、POST 请求体透传、gzip 响应解压改写并重算长度、状态码改写、删除请求 / 响应头、block 403、CONNECT 隧道透传与 CONNECT 拦截 403、计数；`BrowserHostTest OK (58 checks)`。
+- **当前边界（下一阶段再接扩展系统）**：本版是独立浏览器 + 规则改写的最小闭环，尚未接入 Chrome/Firefox 扩展加载、`chrome.*` API 桥接与隐藏后台页；HTTPS 的 POST 请求体、WebSocket / SSE / 视频流改写，以及本地 CA 的 MITM 高级开关尚未启用（需用户显式安装设备专属 CA 后另行开放）。
 
 ## 1.39 — 2026-12-27（图形化 · 第六步：AuraASL 桌面 1.5 补全分体键盘、缩小键帽）
 

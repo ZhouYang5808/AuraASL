@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 一键构建三个 APK（核心 / 终端 / 桌面）。
+# 一键构建四个 APK（核心 / 终端 / 桌面 / 浏览器）。
 #   ./build.sh            构建 debug 版（默认）
 #   ./build.sh release    构建 release 版（用同一个 debug key 签名，方便自签安装）
 #
@@ -143,6 +143,16 @@ if command -v javac >/dev/null 2>&1; then
         desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java
   java -cp /tmp/auraasl_desktoptest com.AuraASL.desktop.DesktopCoreTest
 
+  # 浏览器（1.0）：规则引擎 / gzip 解码改写 / 本地 HTTP 代理（含 POST 与 CONNECT 隧道），纯 Java 宿主单测
+  rm -rf /tmp/auraasl_browsertest && mkdir -p /tmp/auraasl_browsertest
+  javac -encoding UTF-8 -d /tmp/auraasl_browsertest \
+        -sourcepath "browser/src/main/java:tools/browsertest/src" \
+        browser/src/main/java/com/AuraASL/browser/RuleEngine.java \
+        browser/src/main/java/com/AuraASL/browser/HttpRewrite.java \
+        browser/src/main/java/com/AuraASL/browser/LocalProxy.java \
+        tools/browsertest/src/com/AuraASL/browser/BrowserHostTest.java
+  timeout 90 java -cp /tmp/auraasl_browsertest com.AuraASL.browser.BrowserHostTest
+
   # 核心文件接口（GuestFiles）：rootfs / 共享文件夹映射 / 越界保护 / 读写，宿主 JVM 直接跑
   rm -rf /tmp/auraasl_guestftest && mkdir -p /tmp/auraasl_guestftest
   javac -encoding UTF-8 -d /tmp/auraasl_guestftest \
@@ -237,21 +247,24 @@ echo "==> 构建 $VARIANT"
 # 手机上装的是不是刚构建的这一版（增量编译不会重编没改动的文件）
 touch core/src/main/cpp/jni.c core/src/main/cpp/super.c
 if [ "$VARIANT" = "release" ]; then
-  "$GRADLE" --no-daemon :core:assembleRelease :shell:assembleRelease :desktop:assembleRelease
+  "$GRADLE" --no-daemon :core:assembleRelease :shell:assembleRelease :desktop:assembleRelease :browser:assembleRelease
   OUT_CORE=core/build/outputs/apk/release/core-release.apk
   OUT_SHELL=shell/build/outputs/apk/release/shell-release.apk
   OUT_DESKTOP=desktop/build/outputs/apk/release/desktop-release.apk
+  OUT_BROWSER=browser/build/outputs/apk/release/browser-release.apk
 else
-  "$GRADLE" --no-daemon :core:assembleDebug :shell:assembleDebug :desktop:assembleDebug
+  "$GRADLE" --no-daemon :core:assembleDebug :shell:assembleDebug :desktop:assembleDebug :browser:assembleDebug
   OUT_CORE=core/build/outputs/apk/debug/core-debug.apk
   OUT_SHELL=shell/build/outputs/apk/debug/shell-debug.apk
   OUT_DESKTOP=desktop/build/outputs/apk/debug/desktop-debug.apk
+  OUT_BROWSER=browser/build/outputs/apk/debug/browser-debug.apk
 fi
 
 mkdir -p dist
 cp "$OUT_CORE"  dist/auraasl-core.apk
 cp "$OUT_SHELL" dist/auraasl-shell.apk
 cp "$OUT_DESKTOP" dist/auraasl-desktop.apk
+cp "$OUT_BROWSER" dist/auraasl-browser.apk
 
 echo
 echo "完成："
@@ -261,3 +274,4 @@ echo "安装顺序（包必须同签名，release 版沿用 debug key）："
 echo "  adb install -r dist/auraasl-core.apk"
 echo "  adb install -r dist/auraasl-shell.apk"
 echo "  adb install -r dist/auraasl-desktop.apk"
+echo "  adb install -r dist/auraasl-browser.apk"

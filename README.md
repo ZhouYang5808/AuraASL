@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.34 · 桌面 1.5**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 / 终端 1.34 · 桌面 1.5 · 浏览器 1.0**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -16,6 +16,7 @@
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
 - **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小
+- **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器 1.0」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效
 
 ## 安装与使用
 
@@ -28,13 +29,15 @@
 | `auraasl-core-1.34.apk` | AuraASL 核心（含显示服务与窗口协议） | `com.auraasl.core` |
 | `auraasl-shell-1.34.apk` | AuraASL 终端 | `com.auraasl.shell` |
 | `auraasl-desktop-1.5.apk` | AuraASL 桌面（图形化第六步，显示服务外部窗口 + 64 键完整分体键盘） | `com.AuraASL.desktop` |
+| `auraasl-browser-1.0.apk` | AuraASL 浏览器（1.40：本地代理 + WebView 响应改写，规则可编辑） | `com.AuraASL.browser` |
 
-三个 APK 使用同一签名（核心与终端需同时安装，桌面可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
+四个 APK 使用同一签名（核心与终端需同时安装，桌面 / 浏览器可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
 adb install -r auraasl-core-1.34.apk
 adb install -r auraasl-shell-1.34.apk
 adb install -r auraasl-desktop-1.5.apk   # 可选：图形桌面（与核心同签名）
+adb install -r auraasl-browser-1.0.apk   # 可选：独立浏览器
 ```
 
 ### 三步开始
@@ -63,6 +66,41 @@ adb install -r auraasl-desktop-1.5.apk   # 可选：图形桌面（与核心同�
 - **返回键逐层退出**：概览 → 选区 → 键盘 → 文件窗口上一级 → 最上层窗口 → 退出桌面。
 
 `dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图（共 29 张）：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器、长按拖图标、双指滚轮滚动、长按选词 / 拖动扩展 / 复制 / 全选 / 取消选区、文件主目录 / Downloads / 打开文本 / 保存 / 共享文件夹 / 根文件系统、外部像素窗口 / 拖动标题栏 / 外部文本网格窗口 / 关闭外部窗口等。
+
+### AuraASL 浏览器 1.0（浏览器第一步）
+
+独立应用「AuraASL 浏览器」（`com.AuraASL.browser`，与核心 / 桌面同签名但可单独安装）：系统 WebView 负责页面与渲染，**规则改写由「本地代理 + WebView 拦截」两条路一起完成**：
+
+```
+WebView
+  ├─ 明文 http://  ── 本地代理 127.0.0.1:随机端口（ProxyController 自动挂载）
+  │                    · 改请求头（加 / 改 / 删），POST 请求体原样转发
+  │                    · 改状态码 / 响应头，文本正文替换（gzip / deflate 解压后重算长度）
+  │                    · 命中 block 直接 403
+  └─ https://      ── CONNECT 隧道（按主机名 block，其余端到端 TLS 直通）
+                       └─ 命中规则的 GET/HEAD → shouldInterceptRequest 用应用内 HTTP 客户端
+                          正常校验证书重发，改写请求头 / 状态码 / 响应头 / 文本正文后返回
+                          （自动带回 Cookie 并写回 Set-Cookie）
+```
+
+- **自动代理**：启动时先起本地代理（只监听 `127.0.0.1` 随机端口），再通过 AndroidX `ProxyController.setProxyOverride()` 把本进程 WebView 指向它；生效后才加载首屏。不修改系统设置、不影响其他应用；系统 WebView 不支持 `PROXY_OVERRIDE` 或等待超时（6 秒）时降级直连并在规则页说明（HTTPS 拦截改写仍可用）。
+- **规则语法**（点右上角「规则」编辑，保存即生效；格式错误按行号提示并保留原规则）：
+
+  ```
+  rule 名称
+    match *://example.com/*          # 通配符，不区分大小写
+    request X-Aura = 1              # 改写请求头，值留空 = 删除
+    response X-Aura-Resp = 1        # 改写响应头，值留空 = 删除
+    replace 查找 => 替换             # 文本响应正文替换（\n \t \\ 转义）
+    status 404                      # 改写状态码
+    block                           # 直接拦截（返回 403）
+  end
+  ```
+
+  多条规则可命中同一 URL，按出现顺序合并，后出现的同名头覆盖前面的；`replace` 依次执行。默认规则自带 httpbin 演示：给 `*://httpbin.org/*` 加 `X-Aura-Client: AuraASL-Browser`，并把 `/html` 正文里的 Herman Melville 替换为 AuraASL Browser；另有注释好的广告域名拦截、删除 CSP 模板。
+- **验证方法**：打开应用进入起始页点「httpbin.org/html（改写演示）」，页面标题文字应变为 `Hello AuraASL Browser`；在规则页能看到「本地代理已启动 127.0.0.1:端口」「代理覆盖：已生效」和 HTTP / CONNECT / 改写 / 拦截计数（访问 http 明文站点后 HTTP 计数会增加，HTTPS 站点 CONNECT 计数增加）。改一条规则保存后刷新页面即生效。
+- **默认安全**：不内置 CA、不信任用户 CA、不忽略 SSL 错误；HTTPS 重发走系统正常证书校验。HTTPS 的 POST 请求体、WebSocket / SSE / 视频流以及大响应（>4 MB 或代理缓冲 >8 MB）不改写、按原样透传。
+- **当前阶段边界**：这是独立浏览器 + 规则改写的最小闭环，**尚未接入 Chrome / Firefox 扩展加载与 `chrome.*` API 桥接**；本地 CA 的 MITM（改写 HTTPS POST / 任意响应体）留作后续用户显式开启的高级开关。
 
 ### 手机共享文件夹
 
@@ -141,7 +179,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 ./build.sh release    # release 构建（沿用同一 debug key 签名，便于自签安装）
 ```
 
-构建脚本会先运行 host 侧检查，再产出 `dist/auraasl-core.apk`、`dist/auraasl-shell.apk` 和 `dist/auraasl-desktop.apk`：
+构建脚本会先运行 host 侧检查，再产出 `dist/auraasl-core.apk`、`dist/auraasl-shell.apk`、`dist/auraasl-desktop.apk` 和 `dist/auraasl-browser.apk`：
 
 - `core/src/test/test_path.c`：路径翻译单元测试（绝对/相对路径、`..` 钳制、`/proc` `/sys` `/dev` 穿透、共享目录映射、反翻译）
 - `core/src/test/test_audit.c`：`NETLINK_AUDIT` 假 EAFNOSUPPORT 约定
@@ -156,6 +194,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲（含打开文件 `setText`）、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界）、核心文件协议解析（转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果，纯 JVM）
 - `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层（含剪贴板桩）直接驱动真实的 `DesktopView`（终端用内存桩 `FakeTerminalBackend` 输出彩色内容，文件用内存桩 `FakeFileService` 模拟核心家目录 / 子目录 / 共享文件夹），逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out` 并打印复制的剪贴板文本与保存的文件路径，没有真机也能核对界面、长按选词 / 复制与文件浏览逻辑
 - `tools/guestfiles-test/`：宿主 JVM 直接跑核心 `GuestFiles`（主目录骨架 / 共享文件夹与 `/sdcard` 映射 / 越界符号链接拒绝 / 读截断 / 二进制 / 写文件）
+- `tools/browsertest/`：浏览器宿主单测 `BrowserHostTest`（规则解析 / 合并 / 校验错误、gzip 解码改写，真实回环 HTTP 服务 + `LocalProxy` 验证 GET / POST 请求与响应改写、gzip 响应解压替换并重算长度、状态码改写、删头、block 403、CONNECT 隧道透传与拦截；58 项断言）
 - `tools/check_syscalls.py`：用 NDK 头文件核对翻译表，防止系统调用号冲突
 
 也可以直接用 Android Studio 打开仓库根目录（Gradle 8.9 + AGP 8.5.2）。
@@ -171,6 +210,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 | 共享目录为 FUSE | `noexec`、不支持符号链接/权限位语义；跨文件系统 `mv` 会退化为复制加删除 |
 | DNS | 当前直接使用 Android 上报的 DNS。部分移动网络下运营商 DNS 从应用内不可达，可手动修改 `/etc/resolv.conf`（如 `nameserver 223.5.5.5`、`nameserver 119.29.29.29`） |
 | 截屏/录屏 | 终端页允许截屏；旧版本受密码输入类型影响被系统当作安全键盘，现使用 `TYPE_NULL` 输入方式 |
+| 浏览器改写范围 | AuraASL 浏览器 1.0 仅内置规则改写，尚未接入浏览器扩展；HTTPS POST 请求体、WebSocket / SSE / 视频流不改写；默认不启用本地 CA 的 MITM；系统 WebView 不支持 `PROXY_OVERRIDE` 时明文 HTTP 代理自动降级直连 |
 | 作业控制 | 最小实现：`Ctrl-Z`、`fg`、`bg`、`jobs` 与 `kill -STOP` 可用 |
 
 ## 排查问题
@@ -202,7 +242,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 / 终端 **1.34**、桌面 **1.5**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 / 终端 **1.34**、桌面 **1.5**、浏览器 **1.0**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -263,7 +303,21 @@ desktop/                               AuraASL 桌面 APK（1.5：1.39 补全 64
   src/main/cpp/pty.c                   桌面专用的 TIOCSWINSZ JNI（libauraasldesktop.so）
   src/test/java/.../DesktopCoreTest.java  桌面纯逻辑单测
 
-tools/                                 构建辅助（静态探针、系统调用表检查、终端测试、desktop 预览截图、显示桥测试、aura-display 示例客户端）
+browser/                               AuraASL 浏览器 APK（1.0：1.40 本地代理 + WebView 响应改写）
+  src/main/java/com/AuraASL/browser/
+    BrowserApp.java                   进程入口：加载规则、启动本地代理、等待 ProxyController 生效
+    BrowserActivity.java              地址栏 / 导航 / 刷新 / 规则入口 + WebView
+    BrowserWebViewClient.java         HTTPS GET/HEAD 命中规则时重发改写，block 返回 403 拦截页
+    ProxySetup.java                   用 ProxyController 把本应用 WebView 指向 127.0.0.1 本地代理
+    LocalProxy.java                   本地 HTTP 代理：明文改写请求 / 响应 / 正文，HTTPS CONNECT 隧道
+    RuleEngine.java                   规则解析 / 通配匹配 / 头与正文替换合并（纯 Java，可单测）
+    HttpRewrite.java                  字符集 / gzip / deflate 解压与正文替换（纯 Java，可单测）
+    RuleStore.java                    规则文本的 SharedPreferences 存储与默认规则加载
+    RulesActivity.java                规则编辑页：代理状态、校验保存、恢复默认
+  src/main/assets/default_rules.txt   默认规则与语法说明
+  src/main/res/xml/network_security_config.xml  仅信任系统根 CA，允许明文 http
+
+tools/                                 构建辅助（静态探针、系统调用表检查、终端测试、desktop 预览截图、显示桥测试、aura-display 示例客户端、浏览器宿主单测）
 dist/                                  构建产物与发布包（dist/desktop-preview/ 为桌面效果图）
 CHANGELOG.md                           版本更新日志
 ```

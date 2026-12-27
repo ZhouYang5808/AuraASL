@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 浏览器需要读取普通 http 站点；HTTPS 只信任系统根 CA。
+         本地 TLS 改写（高级开关）将在后续版本由用户显式安装设备专属 CA 后再开放 user 信任。 -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
