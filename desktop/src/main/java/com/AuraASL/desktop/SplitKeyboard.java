@@ -9,13 +9,14 @@ import android.view.animation.DecelerateInterpolator;
 
 /**
  * 左右分体键盘：
- *  - 从屏幕左右两侧滑入的两块半透明面板（共 42 键）
+ *  - 从屏幕左右两侧滑入的两块半透明面板（1.5 起补全为 64 键完整 QWERTY）
  *  - 支持双指同时按（左右手各按各的，互不干扰）
- *  - Shift / Ctrl 是点按锁存：Shift 管下一个字符大小写，Ctrl 管下一个字符（如 Ctrl+C / Ctrl+L）
+ *  - Shift / Ctrl / Alt 是点按锁存：管下一个字符（Shift 出大写与上档符号，
+ *    Ctrl 发控制键如 Ctrl+C / Ctrl+L，Alt 发 Alt 组合）
  */
 final class SplitKeyboard {
     interface Sink {
-        void onChar(char c, boolean ctrl);
+        void onChar(char c, boolean ctrl, boolean alt);
         void onFunction(int action);
         void invalidateView();
     }
@@ -36,7 +37,7 @@ final class SplitKeyboard {
     private boolean open;
     private float anim; // 0 = 收起，1 = 完全展开
     private ValueAnimator animator;
-    private boolean shiftLatch, ctrlLatch;
+    private boolean shiftLatch, ctrlLatch, altLatch;
 
     SplitKeyboard(Ui ui, Sink sink) {
         this.ui = ui;
@@ -51,6 +52,7 @@ final class SplitKeyboard {
     float panelTop() { return layout.panelY(); }
     boolean isShift() { return shiftLatch; }
     boolean isCtrl() { return ctrlLatch; }
+    boolean isAlt() { return altLatch; }
     float anim() { return anim; }
 
     void toggle() { setOpen(!open); }
@@ -61,6 +63,7 @@ final class SplitKeyboard {
         pressed.clear();
         shiftLatch = false;
         ctrlLatch = false;
+        altLatch = false;
         if (animator != null) animator.cancel();
         // 展开从 0 开始；收起从当前位置收
         float from = on ? 0f : anim;
@@ -123,13 +126,17 @@ final class SplitKeyboard {
             ctrlLatch = !ctrlLatch;
             return;
         }
-        boolean shift = shiftLatch, ctrl = ctrlLatch;
+        if (k.action == KeyboardLayout.ACT_ALT) {
+            altLatch = !altLatch;
+            return;
+        }
+        boolean shift = shiftLatch, ctrl = ctrlLatch, alt = altLatch;
         shiftLatch = false;
+        ctrlLatch = false;
+        altLatch = false;
         if (k.action == KeyboardLayout.ACT_CHAR) {
-            ctrlLatch = false;
-            sink.onChar(KeyboardLayout.charFor(k.ch, shift), ctrl);
+            sink.onChar(KeyboardLayout.charFor(k.ch, shift), ctrl, alt);
         } else {
-            ctrlLatch = false;
             sink.onFunction(k.action);
         }
     }
@@ -152,7 +159,7 @@ final class SplitKeyboard {
         float y = layout.panelY();
         float w = layout.panelW();
         float h = layout.panelH();
-        float r = 22f * ui.d;
+        float r = 16f * ui.d;
 
         // 圆角：贴屏幕外侧的角是直角，朝向屏幕内侧的两个角是圆角
         if (left) {
@@ -185,7 +192,7 @@ final class SplitKeyboard {
         p.setStyle(Paint.Style.FILL);
         p.setColor(0x45FFFFFF);
         float hcx = x + w / 2f;
-        c.drawRoundRect(hcx - 13f * ui.d, y + 6f * ui.d, hcx + 13f * ui.d, y + 9.5f * ui.d,
+        c.drawRoundRect(hcx - 11f * ui.d, y + 4.5f * ui.d, hcx + 11f * ui.d, y + 7.5f * ui.d,
                 2f * ui.d, 2f * ui.d, p);
 
         // 键帽
@@ -197,35 +204,37 @@ final class SplitKeyboard {
 
             boolean down = isPressed(k);
             boolean latched = (k.action == KeyboardLayout.ACT_SHIFT && shiftLatch)
-                    || (k.action == KeyboardLayout.ACT_CTRL && ctrlLatch);
+                    || (k.action == KeyboardLayout.ACT_CTRL && ctrlLatch)
+                    || (k.action == KeyboardLayout.ACT_ALT && altLatch);
             boolean hot = down || latched;
 
             f.setColor(down ? KEY_BG_PRESSED : (latched ? KEY_BG_LATCHED : KEY_BG));
-            c.drawRoundRect(k.x, k.y, k.x + k.w, k.y + k.h, 8f * ui.d, 8f * ui.d, f);
+            c.drawRoundRect(k.x, k.y, k.x + k.w, k.y + k.h, 6f * ui.d, 6f * ui.d, f);
             if (!hot) {
                 // 键帽上沿一点高光，做出玻璃质感
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0x14FFFFFF);
                 c.drawRoundRect(k.x + 2f * ui.d, k.y + 1.5f * ui.d, k.x + k.w - 2f * ui.d,
-                        k.y + k.h * 0.42f, 7f * ui.d, 7f * ui.d, p);
+                        k.y + k.h * 0.42f, 5f * ui.d, 5f * ui.d, p);
             }
 
             String label;
             boolean letter = false;
             if (k.action == KeyboardLayout.ACT_CHAR) {
-                letter = k.ch >= 'a' && k.ch <= 'z';
-                label = letter ? String.valueOf((char) (k.ch - 32)) : String.valueOf(k.ch);
+                char shown = shiftLatch ? KeyboardLayout.charFor(k.ch, true) : k.ch;
+                letter = shown >= 'A' && shown <= 'Z';
+                label = String.valueOf(shown);
             } else {
                 label = k.label;
             }
 
             float ts;
             if (label.length() == 1) {
-                ts = Math.min(k.h * 0.42f, k.w * 0.5f);
+                ts = Math.min(k.h * 0.52f, k.w * 0.55f);
             } else {
-                ts = Math.min(k.h * 0.28f, (k.w - 10f * ui.d) / label.length() * 1.18f);
+                ts = Math.min(k.h * 0.36f, (k.w - 8f * ui.d) / label.length() * 1.28f);
             }
-            ts = Math.max(ts, 9f * ui.d);
+            ts = Math.max(ts, 8f * ui.d);
             t.setTypeface(letter ? Ui.SANS_BOLD : Ui.SANS);
             t.setTextSize(ts);
             t.setColor(0xFFFFFFFF);

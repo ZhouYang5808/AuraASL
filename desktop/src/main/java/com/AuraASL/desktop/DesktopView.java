@@ -140,8 +140,9 @@ public final class DesktopView extends View {
         topBarH = 38f * d;
 
         kb = new SplitKeyboard(ui, new SplitKeyboard.Sink() {
-            @Override public void onChar(char c, boolean ctrl) {
+            @Override public void onChar(char c, boolean ctrl, boolean alt) {
                 if (ctrl) handleCtrl(c);
+                else if (alt) wins.altChar(c);
                 else wins.typeChar(c);
                 invalidate();
             }
@@ -336,6 +337,18 @@ public final class DesktopView extends View {
             case KeyboardLayout.ACT_UP:
             case KeyboardLayout.ACT_DOWN:
                 wins.arrow(action);
+                break;
+            case KeyboardLayout.ACT_HOME:
+                wins.homeKey();
+                break;
+            case KeyboardLayout.ACT_END:
+                wins.endKey();
+                break;
+            case KeyboardLayout.ACT_PGUP:
+                wins.pageKey(-1);
+                break;
+            case KeyboardLayout.ACT_PGDN:
+                wins.pageKey(1);
                 break;
             default:
                 break;

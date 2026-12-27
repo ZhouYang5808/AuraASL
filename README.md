@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.34 · 桌面 1.4**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 / 终端 1.34 · 桌面 1.5**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,26 +15,26 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.4，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs）：
+从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.5，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
 | `auraasl-core-1.34.apk` | AuraASL 核心（含显示服务与窗口协议） | `com.auraasl.core` |
 | `auraasl-shell-1.34.apk` | AuraASL 终端 | `com.auraasl.shell` |
-| `auraasl-desktop-1.4.apk` | AuraASL 桌面（图形化第五步，文件浏览 rootfs + 显示服务外部窗口） | `com.AuraASL.desktop` |
+| `auraasl-desktop-1.5.apk` | AuraASL 桌面（图形化第六步，显示服务外部窗口 + 64 键完整分体键盘） | `com.AuraASL.desktop` |
 
 三个 APK 使用同一签名（核心与终端需同时安装，桌面可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
 adb install -r auraasl-core-1.34.apk
 adb install -r auraasl-shell-1.34.apk
-adb install -r auraasl-desktop-1.4.apk   # 可选：图形桌面（与核心同签名）
+adb install -r auraasl-desktop-1.5.apk   # 可选：图形桌面（与核心同签名）
 ```
 
 ### 三步开始
@@ -44,14 +44,14 @@ adb install -r auraasl-desktop-1.4.apk   # 可选：图形桌面（与核心同�
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
 
-### AuraASL 桌面 1.4（图形化第五步）
+### AuraASL 桌面 1.5（图形化第六步）
 
 打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口与文件窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用；文件浏览读写的也是核心里的真实 rootfs）：
 
 - **直接触控（不显示鼠标指针）**：单指轻点 = 左键（点 Dock 开应用、点桌面图标、点窗口 × 关闭、点文件网格 / 设置开关）；单指按住窗口标题栏拖动 = 移动窗口。
 - **长按拖动图标**：按住桌面图标约 0.4 秒拿起（图标放大浮起 + 轻震），拖动摆放位置，松手记住（SharedPreferences 持久化，限制在 Dock 右侧桌面区域内）。
 - **双指滚轮**：两根手指在屏幕上同时上下滑动 = 鼠标滚轮，滚动最上层窗口的内容（终端历史输出、文本编辑器、文件网格）；滚动条会随位置移动，新输出 / 输入自动回到底部跟随。
-- **右上角「键盘」按钮**：按下后左右两侧滑出两块**半透明分体键盘**（左：Esc/Tab/Ctrl、QWERT、ASDFG、Shift+ZXCVB、空格；右：Del + 方向键、YUIOP、HJKL;、NM,./、退格 + 回车），左右手可同时按；按钮变橙色「收起」，再点一次收起回到触控桌面。
+- **右上角「键盘」按钮**：按下后左右两侧滑出两块**半透明分体键盘**（1.5 起共 64 键：左半 `Esc 1-5 -` / `Tab QWERT [` / `Ctrl ASDFG ]` / `Shift ZXCVB` + 反斜杠 / `Alt` + 反引号 + 空格；右半 `6-0 = Del` / `YUIOP;'` / `HJKL,./` / `NM ←↑↓→` / `Home End PgUp PgDn 退格 回车`），Shift 出大写与 `!@#$%^&*()_+{}|:"<>?~`（锁存时键帽直接显示上档符号），Alt / Ctrl 锁存管下一个键；左右手可同时按；按钮变橙色「收起」，再点一次收起回到触控桌面。键盘面板只占屏幕下方约 47% 高度，键帽缩小为约 44×28dp，不再遮挡大半屏幕。
 - **键盘展开时自动让位**：当前窗口会自动顶到键盘上方的可见条带里，收起后恢复原来位置和大小，边打字边能看到输出。
 - **内置应用**（左侧 Dock）：文件（核心 rootfs 真实目录）、终端（真实 PTY）、文本编辑器（可输入 / 保存文件）、设置、关于；点「活动」或 Dock 最下面的九宫格进入应用概览。
 - **终端直连核心 PTY（1.1）**：每个终端窗口绑定核心后开一个独立 bash 会话（与「AuraASL 终端」同一协议），直接显示真实 Ubuntu 输出：**256 色 / 粗体 / 下划线 / 反显、备用屏（vim / htop / apt）、UTF-8、3000 行回滚**；分体键盘的字符、回车、退格、Tab、Del、方向键、Esc、Ctrl+字母（Ctrl+C / Ctrl+L / Ctrl+D…）全部发给 PTY；键盘展开窗口变矮时自动 `TIOCSWINSZ` 同步列行数，排版不乱。
@@ -202,7 +202,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 / 终端 **1.34**、桌面 **1.4**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 / 终端 **1.34**、桌面 **1.5**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -238,7 +238,7 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-desktop/                               AuraASL 桌面 APK（1.4：1.38 显示服务外部窗口）
+desktop/                               AuraASL 桌面 APK（1.5：1.39 补全 64 键分体键盘）
   src/main/java/com/AuraASL/desktop/
     DesktopActivity.java               横屏全屏沉浸入口 + 返回键逐层退出 + 退出时关闭会话
     DesktopView.java                   桌面总装：顶栏 / Dock / 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动

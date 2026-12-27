@@ -2,13 +2,26 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.4**（包名 `com.AuraASL.desktop`，1.38 图形化第五步，versionCode 5）
+- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.5**（包名 `com.AuraASL.desktop`，1.39 图形化第六步，versionCode 6）
 - 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.39 — 2026-12-27（图形化 · 第六步：AuraASL 桌面 1.5 补全分体键盘、缩小键帽）
+
+**分体键盘从 42 键补全为 64 键完整 QWERTY，键帽明显变小，键盘面板只占屏幕下方约一半高度。**
+
+- **补全为 64 键（每半 7 列 × 5 行）**：
+  - 左半 31 键：`Esc 1 2 3 4 5 -` / `Tab Q W E R T [` / `Ctrl A S D F G ]` / `Shift Z X C V B` + 反斜杠 / `Alt` + 反引号 + 空格；
+  - 右半 33 键：`6 7 8 9 0 = Del` / `Y U I O P ; '` / `H J K L , . /` / `N M ← ↑ ↓ →` / `Home End PgUp PgDn 退格 回车`。
+- **完整符号与 Shift 上档**：数字行与符号键支持 `Shift` 出 `! @ # $ % ^ & * ( ) _ + { } | : " < > ? ~`；Shift 锁存时键帽直接预览对应的上档字符（`1` 显示 `!`、`;` 显示 `:` 等），松手恢复；字母仍显示大写键帽。
+- **Alt 与导航键**：新增 `Alt` 锁存——终端发 Meta（`ESC` 前缀）、外部客户窗口发 `Alt+X`、编辑器退回普通输入；新增 `Home / End / PgUp / PgDn`——终端发 `ESC[H / ESC[F / ESC[5~ / ESC[6~`、外部窗口发 `Home / End / PageUp / PageDown`、编辑器 Home/End 跳到当前行首 / 行尾（`TextBuffer.moveLineStart / moveLineEnd`）。
+- **键帽缩小、面板变矮**：键盘面板高度从屏幕 57% 降到 47%（`KeyboardLayout.compute`），外边距 10→8dp、内边距 7→6dp、键距 4→3.5dp，键帽圆角 8→6dp、面板圆角 22→16dp；2400×1080@3x 下普通键由约 64×37dp 缩到约 44×28dp，Esc/Tab/Ctrl/Shift 等不再占半行宽；键盘展开时终端可见条带相应变高。
+- **版本与产物**：桌面 **1.5**（versionCode 6，`com.AuraASL.desktop`），核心 / 终端仍为 1.34（未改动，不用重装）；`dist/auraasl-desktop-1.5.apk` 约 100 KB，同签名可覆盖安装。
+- **测试**：`DesktopCoreTest` 更新为 64 键（左 31 / 右 33）、校验全部数字 / 符号键存在、Alt/Home/End/PgUp/PgDn 存在、Shift 上档字符（`!`/`%`/`)`/`_`/`+`/`{`/`}`/`|`/`"`/`<`/`>`/`~`）、Home/End 行首行尾，以及 2400×1080 下键帽缩到 56×31dp 以内；`tools/desktoppreview/` 重新渲染 03 / 04 / 11 等键盘截图，`dist/desktop-preview/` 29 张同步更新。
 
 ## 1.38 — 2026-12-27（图形化 · 第五步：显示服务，向客户程序开放窗口接口 + AuraASL 桌面 1.4）
 

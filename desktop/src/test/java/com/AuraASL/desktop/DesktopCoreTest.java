@@ -39,8 +39,9 @@ public final class DesktopCoreTest {
             check(hit == k, tag + ": 中心命中自己 " + k.label);
             check(l.inPanel(k.x + k.w / 2, k.y + k.h / 2), tag + ": inPanel " + k.label);
         }
-        check(leftCount == 20, tag + ": 左半 20 键，实际 " + leftCount);
-        check(rightCount == 22, tag + ": 右半 22 键，实际 " + rightCount);
+        check(leftCount == 31, tag + ": 左半 31 键，实际 " + leftCount);
+        check(rightCount == 33, tag + ": 右半 33 键，实际 " + rightCount);
+        check(l.keys.size() == 64, tag + ": 共 64 键，实际 " + l.keys.size());
 
         // 两两不重叠
         List<KeyboardLayout.Key> keys = l.keys;
@@ -68,11 +69,47 @@ public final class DesktopCoreTest {
         testKeyboardGeometry(1920f, 1200f, 36f * 2f, 2f, "1920x1200@2");
         testKeyboardGeometry(3200f, 1440f, 36f * 4f, 4f, "3200x1440@4");
 
-        // 字符映射
+        // 字符映射：大小写 + 数字/符号上档
         check(KeyboardLayout.charFor('q', false) == 'q', "q -> q");
         check(KeyboardLayout.charFor('q', true) == 'Q', "q -> Q");
         check(KeyboardLayout.charFor(';', true) == ':', "; -> :");
         check(KeyboardLayout.charFor('/', true) == '?', "/ -> ?");
+        check(KeyboardLayout.charFor('1', true) == '!', "1 -> !");
+        check(KeyboardLayout.charFor('5', true) == '%', "5 -> %");
+        check(KeyboardLayout.charFor('0', true) == ')', "0 -> )");
+        check(KeyboardLayout.charFor('-', true) == '_', "- -> _");
+        check(KeyboardLayout.charFor('=', true) == '+', "= -> +");
+        check(KeyboardLayout.charFor('[', true) == '{', "[ -> {");
+        check(KeyboardLayout.charFor(']', true) == '}', "] -> }");
+        check(KeyboardLayout.charFor('\\', true) == '|', "\\ -> |");
+        check(KeyboardLayout.charFor('\'', true) == '"', "' -> \"");
+        check(KeyboardLayout.charFor(',', true) == '<', ", -> <");
+        check(KeyboardLayout.charFor('.', true) == '>', ". -> >");
+        check(KeyboardLayout.charFor('`', true) == '~', "` -> ~");
+
+        // 键盘补全：数字、符号、Alt 与导航键都在
+        KeyboardLayout full = KeyboardLayout.build();
+        String need = "0123456789-=[]\\;',./`";
+        for (char ch : need.toCharArray()) {
+            KeyboardLayout.Key hit = null;
+            for (KeyboardLayout.Key k : full.keys) {
+                if (k.action == KeyboardLayout.ACT_CHAR && k.ch == ch) { hit = k; break; }
+            }
+            check(hit != null, "键盘含字符键 " + ch);
+        }
+        boolean hasAlt = false, hasHome = false, hasEnd = false, hasPg = false;
+        for (KeyboardLayout.Key k : full.keys) {
+            if (k.action == KeyboardLayout.ACT_ALT) hasAlt = true;
+            if (k.action == KeyboardLayout.ACT_HOME) hasHome = true;
+            if (k.action == KeyboardLayout.ACT_END) hasEnd = true;
+            if (k.action == KeyboardLayout.ACT_PGUP || k.action == KeyboardLayout.ACT_PGDN) hasPg = true;
+        }
+        check(hasAlt && hasHome && hasEnd && hasPg, "键盘含 Alt / Home / End / PgUp / PgDn");
+        full.compute(2400f, 1080f, 38f * 3f, 3f);
+        KeyboardLayout.Key q = null;
+        for (KeyboardLayout.Key k : full.keys) if (k.action == KeyboardLayout.ACT_CHAR && k.ch == 'q') q = k;
+        check(q != null && q.w < 56f * 3f && q.h < 31f * 3f,
+                "键帽缩小（q " + (q == null ? 0 : q.w) + "x" + (q == null ? 0 : q.h) + "px）");
 
         // 文本缓冲
         TextBuffer tb = new TextBuffer();
@@ -89,6 +126,20 @@ public final class DesktopCoreTest {
         tb.moveLeft();
         tb.moveLeft();
         check(tb.backspace() == false && tb.text().equals("ab"), "backspace at start");
+        tb.clear();
+        tb.insert("one\ntwo");
+        tb.moveLineStart();
+        check(tb.caret() == 4, "Home 到行首：" + tb.caret());
+        tb.moveLineEnd();
+        check(tb.caret() == 7, "End 到行尾：" + tb.caret());
+        tb.moveLeft();
+        tb.moveLeft();
+        tb.moveLeft();
+        tb.moveLeft();
+        tb.moveLineStart();
+        check(tb.caret() == 0, "首行 Home：" + tb.caret());
+        tb.moveLineEnd();
+        check(tb.caret() == 3, "首行 End：" + tb.caret());
         tb.clear();
         check(tb.text().isEmpty() && tb.caret() == 0, "clear");
 

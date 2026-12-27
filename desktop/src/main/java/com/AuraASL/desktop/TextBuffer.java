@@ -36,6 +36,21 @@ public final class TextBuffer {
         if (caret < sb.length()) caret++;
     }
 
+    /** Home：移到当前行行首 */
+    public void moveLineStart() {
+        int i = caret;
+        while (i > 0 && sb.charAt(i - 1) != '\n') i--;
+        caret = i;
+    }
+
+    /** End：移到当前行行尾（换行符之前） */
+    public void moveLineEnd() {
+        int n = sb.length();
+        int i = caret;
+        while (i < n && sb.charAt(i) != '\n') i++;
+        caret = i;
+    }
+
     public String text() { return sb.toString(); }
     public int caret() { return caret; }
     public int length() { return sb.length(); }

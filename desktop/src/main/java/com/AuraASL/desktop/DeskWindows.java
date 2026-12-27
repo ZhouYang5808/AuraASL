@@ -847,6 +847,61 @@ final class DeskWindows {
         else if (isTerminal(w)) w.term.write(new byte[]{0x1B});
     }
 
+    /** Alt+字符：终端里按 Meta（ESC 前缀）发送；外部窗口发 "Alt+X"；编辑器退回普通输入 */
+    void altChar(char c) {
+        Win w = inputTarget();
+        if (w == null) return;
+        if (w.app == APP_CLIENT) {
+            sendClientKey(w, "Alt+" + Character.toUpperCase(c));
+            return;
+        }
+        if (isTerminal(w)) {
+            byte[] cs = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            byte[] out = new byte[cs.length + 1];
+            out[0] = 0x1B;
+            System.arraycopy(cs, 0, out, 1, cs.length);
+            w.term.write(out);
+            return;
+        }
+        if (w.app == APP_EDITOR) {
+            w.buf.insert(c);
+            w.followCaret = true;
+        }
+    }
+
+    /** Home 键：终端 ESC[H；编辑器行首；外部窗口 "Home" */
+    void homeKey() {
+        Win w = inputTarget();
+        if (w == null) return;
+        if (w.app == APP_CLIENT) sendClientKey(w, "Home");
+        else if (w.app == APP_EDITOR) {
+            w.buf.moveLineStart();
+            w.followCaret = true;
+        } else if (isTerminal(w)) w.term.write("\u001b[H");
+    }
+
+    /** End 键：终端 ESC[F；编辑器行尾；外部窗口 "End" */
+    void endKey() {
+        Win w = inputTarget();
+        if (w == null) return;
+        if (w.app == APP_CLIENT) sendClientKey(w, "End");
+        else if (w.app == APP_EDITOR) {
+            w.buf.moveLineEnd();
+            w.followCaret = true;
+        } else if (isTerminal(w)) w.term.write("\u001b[F");
+    }
+
+    /** PgUp / PgDn（dir=-1/+1）：终端 ESC[5~ / ESC[6~；外部窗口 "PageUp" / "PageDown" */
+    void pageKey(int dir) {
+        Win w = inputTarget();
+        if (w == null) return;
+        if (w.app == APP_CLIENT) {
+            sendClientKey(w, dir < 0 ? "PageUp" : "PageDown");
+        } else if (isTerminal(w)) {
+            w.term.write(dir < 0 ? "\u001b[5~" : "\u001b[6~");
+        }
+    }
+
     // ---------------- 内容点击 ----------------
 
     int tapContent(Win w, float px, float py) {
@@ -1787,7 +1842,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.4 · 显示服务 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.5 · 显示服务 · 补全键盘 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {
@@ -1839,7 +1894,7 @@ final class DeskWindows {
         u.setText(u.t, 18f * d, 0xFF2E3436, true);
         u.textC(c, "AuraASL 桌面", cx, y + 78f * d, u.t);
         u.setText(u.t, 11.5f * d, 0xFF6E7478, false);
-        u.textC(c, "版本 1.4 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
+        u.textC(c, "版本 1.5 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
 
         String[] info = {
                 "包名　com.AuraASL.desktop",
