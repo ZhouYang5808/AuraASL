@@ -2,13 +2,34 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.33**（versionCode 33）；图形桌面 **AuraASL 桌面 1.3**（包名 `com.AuraASL.desktop`，1.37 图形化第四步，versionCode 4）
-- 核心 / 终端构建串：`AuraASL/1.33 (built Dec 26 2026 23:01:20)`
+- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.4**（包名 `com.AuraASL.desktop`，1.38 图形化第五步，versionCode 5）
+- 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.38 — 2026-12-27（图形化 · 第五步：显示服务，向客户程序开放窗口接口 + AuraASL 桌面 1.4）
+
+**桌面渲染留在本机，核心把窗口能力开放出去：rootfs 里的任意程序（以及同签名的 Android 应用）都能让桌面给它开真实窗口、推文本或像素帧、收回触控 / 键盘输入。**
+
+- **新增 AIDL（三个模块副本同步）**：
+  - `IAuraDisplay`（显示服务，由桌面实现）：`createWindow(client, title, width, height, kind, IAuraInputCallback)` / `setTitle` / `setText`（整块 UTF-8 文本）/ `setPixels(id, w, h, rgba)`（RGBA_8888 字节序）/ `closeWindow` / `closeAll`；`KIND_TEXT=0` 等宽文本网格（width/height 为列 / 行），`KIND_PIXELS=1` 像素帧（width/height 为客户像素尺寸）。
+  - `IAuraInputCallback`（客户程序实现，经核心回传）：`onInput(windowId, type, x, y, text)`（`INPUT_POINTER_DOWN/MOVE/UP` 坐标为客户坐标、`INPUT_KEY` 的 text 为字符或键名 `Backspace/Delete/Tab/Enter/Escape/Left/Right/Up/Down/Ctrl+X`）与 `onClosed(windowId)`。
+  - `IAuraCore` 末尾追加 `registerDisplay(IAuraDisplay, protocolVersion)`、`getDisplay()`、`displayPort()`；同签名的 Android 应用绑定核心后可直接 `getDisplay()` 让桌面开窗。
+- **核心显示桥 `DisplayBridge`（1.34，纯 Java 可在宿主 JVM 跑）**：核心启动时在 `127.0.0.1` 监听随机端口（`ServerSocket(0)`），并把端口写进 rootfs 的 `run/aura/display.port`、`tmp/.aura-display-port`、`tmp/aura-display.port`；rootfs 内程序用文本行协议（UTF-8，每行一条，base64 载荷）：
+  - 客户端 → 核心：`HELLO [name]` → `OK aura-display 1`、`PING` → `PONG`、`CREATE TEXT <cols> <rows> <title>` / `CREATE PIXELS <w> <h> <title>` → `OK <id>`、`TITLE <id> ...`、`TEXT <id> <base64>`、`PIXELS <id> <w> <h> <base64(rgba)>`、`CLOSE <id>`（均 `OK`）；失败 `ERR <原因>`。
+  - 核心 → 客户端（异步事件，可能夹在应答之间）：`INPUT <id> <type> <x> <y> <base64(text)>`、`CLOSED <id>`。
+  - 校验与边界：单行上限 12 MB、单帧最多 2,000,000 像素、文本最多 1 MB（UTF-8 字符）、文本窗口 1..1000 列 × 1..400 行、像素帧长度必须等于 w×h×4；窗口 id 按连接归属，别的连接不能改 / 关；连接断开自动关闭它创建的窗口；桌面重连时先把旧桌面遗留的窗口从客户端清掉并主动发 `CLOSED <id>` 通知，再 `closeAll` 旧服务；桌面未注册时 `CREATE` 返回「桌面未运行：请先打开 AuraASL 桌面」。
+- **桌面 1.4（渲染与输入都在本机）**：
+  - `DesktopDisplay` 实现 `IAuraDisplay.Stub`；`CoreDisplayService` 绑定核心并 `registerDisplay(display, 1)`，核心断开自动清掉外部窗口并在 2.5 秒后重试，退出桌面解绑。
+  - `DesktopView` / `DeskWindows` 新增外部客户窗口（`APP_CLIENT`）：文本窗口按列行定尺寸，等宽网格绘制（超出行列裁剪）；像素窗口按客户尺寸等比缩放居中铺满屏幕内可用区域（`Bitmap.createScaledBitmap`，缓存缩放结果）；标题栏显示「标题 — 客户端名」，右上角 × 关闭并回调 `onClosed`。
+  - 交互回传：点按 / 按住拖动客户内容区换算成客户坐标（文本窗口为字符格列 / 行，像素窗口为像素坐标并限制在帧内）→ `onInput(POINTER_DOWN/MOVE/UP)`；拖动标题栏照常移动窗口；分体键盘字符 / 退格 / Del / Tab / 回车 / 方向键 / Esc / Ctrl+字母 转成字符或键名发给当前外部窗口；点按外部窗口获得输入焦点；双指滚轮不干扰客户窗口。
+- **rootfs 示例客户端 `aura-display`（静态 aarch64，新增 `tools/aura-display/aura-display.c`）**：核心每次运行期自动部署到 `/usr/local/bin/aura-display`（asset 分发，带版本标记）；端口依次取 `-p/--port`、环境变量 `AURA_DISPLAY_PORT`、上面三个端口文件；`aura-display text [列] [行] [标题]` 开文本窗口并推送示例文本，`aura-display pixels [宽] [高] [标题]` 推一帧渐变 + 彩条测试图，`aura-display listen` 只打印事件；收到 `INPUT`/`CLOSED` 打印 `[event] ...`，Ctrl+C 退出即由核心关窗。
+- **版本与产物**：核心 / 终端 **1.34**（versionCode 34，构建串 `AuraASL/1.34 (built Dec 27 2026 06:49:39)`，核心 APK 约 728 KB，含新 AIDL 与静态客户端 asset）；桌面 **1.4**（versionCode 5，`com.AuraASL.desktop`，约 97 KB）；三个 APK 同签名（`9a3c4075…07252c`）可覆盖安装。
+- **修复**：`registerDisplay` 替换旧桌面时原先只从归属表删除旧窗口、未通知客户端，客户端会一直等待；现主动补发 `CLOSED <id>`（宿主单测发现并覆盖）。
+- **测试**：新增 `tools/displaybridge-test/`（真实 TCP 回环 + 真实行协议 + 假 `IAuraDisplay`，已接入 `build.sh`）：HELLO/PING/未知命令、未注册桌面报错、TEXT/PIXELS/TITLE 参数与 base64 校验、像素长度校验、跨连接拒绝、指针 / 按键 / 关闭事件异步转发、客户端主动 CLOSE、重复 CLOSE 报错、断线自动清理窗口、桌面重连通知旧窗口并接管新窗口、shutdown 后端口关闭；`tools/desktoppreview/` 新增 4 张图（像素窗口、拖动标题栏、文本网格窗口、点 × 关闭后），`dist/desktop-preview/` 共 29 张。
 
 ## 1.37 — 2026-12-27（图形化 · 第四步：AuraASL 桌面 1.3 文件应用接入核心 rootfs）
 

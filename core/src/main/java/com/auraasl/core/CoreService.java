@@ -36,6 +36,7 @@ public class CoreService extends Service {
 
     private RootfsManager rootfs;
     private GuestFiles guestFiles;
+    private DisplayBridge displayBridge;
     private final java.util.Map<Integer, ParcelFileDescriptor> owners =
             new java.util.HashMap<>();
 
@@ -340,6 +341,36 @@ public class CoreService extends Service {
         }
 
         @Override
+        public void registerDisplay(IAuraDisplay display, int protocolVersion) {
+            try {
+                if (displayBridge == null) return;
+                displayBridge.registerDisplay(display);
+                writeDisplayPort();
+            } catch (Throwable e) {
+                Log.w(TAG, "registerDisplay: " + e);
+            }
+        }
+
+        @Override
+        public IAuraDisplay getDisplay() {
+            try {
+                return displayBridge == null ? null : displayBridge.getDisplay();
+            } catch (Throwable e) {
+                return null;
+            }
+        }
+
+        @Override
+        public int displayPort() {
+            try {
+                writeDisplayPort();
+                return displayBridge == null ? 0 : displayBridge.port();
+            } catch (Throwable e) {
+                return 0;
+            }
+        }
+
+        @Override
         public SessionHandle openSession(String command, String[] env, int cols, int rows) {
             try {
                 return doOpen(command, env, cols, rows);
@@ -372,6 +403,14 @@ public class CoreService extends Service {
         super.onCreate();
         rootfs = new RootfsManager(this);
         guestFiles = new GuestFiles(this, rootfs.rootfsDir);
+        /* 1.34 显示服务：本地窗口协议服务端（桌面注册 IAuraDisplay 后，rootfs 内程序即可开窗） */
+        try {
+            displayBridge = new DisplayBridge();
+            displayBridge.start();
+            writeDisplayPort();
+        } catch (Throwable e) {
+            Log.w(TAG, "display bridge start: " + e);
+        }
         startAsForeground();
         /*
          * 预热：native 库要 dlopen、重定位、建翻译表、起监管线程。低端机上
@@ -403,6 +442,13 @@ public class CoreService extends Service {
 
     @Override
     public void onDestroy() {
+        if (displayBridge != null) {
+            try {
+                displayBridge.shutdown();
+            } catch (Throwable ignored) {
+            }
+            displayBridge = null;
+        }
         synchronized (owners) {
             for (Integer id : new ArrayList<>(owners.keySet())) {
                 Native.closeSession(id);
@@ -414,6 +460,22 @@ public class CoreService extends Service {
             owners.clear();
         }
         super.onDestroy();
+    }
+
+    /**
+     * 把本地窗口协议端口写进 rootfs，rootfs 里的程序读 <rootfs>/run/aura/display.port
+     * （或 /tmp/.aura-display-port）就能连上桌面显示服务。rootfs 未安装时跳过。
+     */
+    private void writeDisplayPort() {
+        try {
+            if (displayBridge == null || rootfs == null) return;
+            int port = displayBridge.port();
+            if (port <= 0 || !rootfs.isReady()) return;
+            DisplayBridge.writePortFile(new File(rootfs.rootfsDir, "run/aura/display.port"), port);
+            DisplayBridge.writePortFile(new File(rootfs.rootfsDir, "tmp/.aura-display-port"), port);
+            DisplayBridge.writePortFile(new File(rootfs.rootfsDir, "tmp/aura-display.port"), port);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void startAsForeground() {

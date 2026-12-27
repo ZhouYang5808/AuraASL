@@ -9,6 +9,9 @@ import android.view.MotionEvent;
 
 import com.AuraASL.desktop.DesktopView;
 import com.AuraASL.desktop.KeyboardLayout;
+import com.AuraASL.desktop.ExternalInput;
+
+import java.util.ArrayList;
 
 import java.io.File;
 import javax.imageio.ImageIO;
@@ -340,6 +343,200 @@ public final class PreviewMain {
         tap(v8, fwx + fpad + fcw / 2f, fgridTop + fch / 2f); // 「上一级」第 0 项
         render(v8, W, H, new File(dir, "25-files-rootfs.png"));
 
+        // ---------- 1.4 显示服务：外部客户程序窗口（像素帧 / 文本网格 / 输入回传 / 关闭） ----------
+        setupGeometry(3f, 2400, 1080);
+        DesktopView v9 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v9.shimResize(W, H);
+        final ArrayList<String> events = new ArrayList<>();
+        ExternalInput sink = new ExternalInput() {
+            @Override public void onInput(int windowId, int type, int x, int y, String text) {
+                events.add("in#" + windowId + " t" + type + " (" + x + "," + y + ")" + (text.isEmpty() ? "" : " [" + text + "]"));
+            }
+            @Override public void onClosed(int windowId) { events.add("closed#" + windowId); }
+        };
+        // 模拟 VS Code 风格的一帧 800x520 像素画面（真实客户端会推自己的 RGBA 帧）
+        int cw9 = 800, ch9 = 520;
+        int id9 = v9.extCreateWindow("code", "Visual Studio Code — 外部窗口演示", cw9, ch9, 1, sink);
+        v9.extSetPixels(id9, cw9, ch9, fakeCodeFrame(cw9, ch9));
+        render(v9, W, H, new File(dir, "26-external-pixels.png"));
+
+        // 窗口几何（与 DeskWindows.createClientWindow 的像素窗口算法一致），点内容中心 = 指针按下 + 抬起
+        float[] g9 = pixelWindowGeom(cw9, ch9);
+        float wl9 = g9[0], wt9 = g9[1], ww9 = g9[2], wh9 = g9[3];
+        float hh9 = 36f * d;
+        float c9x = wl9 + ww9 / 2f, c9y = wt9 + hh9 + (wh9 - hh9) / 2f;
+        tap(v9, c9x, c9y);
+        System.out.println("external pixel tap -> " + events);
+        // 拖动标题栏移动外部窗口
+        drag(v9, wl9 + ww9 / 2f, wt9 + 18f * d, wl9 + ww9 / 2f - 180f, wt9 + 18f * d + 46f);
+        render(v9, W, H, new File(dir, "27-external-pixels-dragged.png"));
+        System.out.println("external pixel drag -> " + events);
+
+        // 文本网格窗口（62x13），外部程序推送整块文本
+        DesktopView v10 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v10.shimResize(W, H);
+        final ArrayList<String> events10 = new ArrayList<>();
+        ExternalInput sink10 = new ExternalInput() {
+            @Override public void onInput(int windowId, int type, int x, int y, String text) {
+                events10.add("in#" + windowId + " t" + type + " (" + x + "," + y + ")" + (text.isEmpty() ? "" : " [" + text + "]"));
+            }
+            @Override public void onClosed(int windowId) { events10.add("closed#" + windowId); }
+        };
+        int id10 = v10.extCreateWindow("demo-text", "AuraASL 显示协议演示（文本窗口）", 62, 13, 0, sink10);
+        v10.extSetText(id10, fakeServiceText());
+        render(v10, W, H, new File(dir, "28-external-text.png"));
+        float[] g10 = textWindowGeom(62, 13);
+        tap(v10, g10[0] + g10[2] / 2f, g10[1] + 36f * d + (g10[3] - 36f * d) / 2f);
+        System.out.println("external text tap -> " + events10);
+        // 点窗口关闭按钮 → 桌面清掉窗口并回调 onClosed
+        float closeX = g10[0] + g10[2] - 10f * d - 11f * d;
+        float closeY = g10[1] + 18f * d;
+        tap(v10, closeX, closeY);
+        render(v10, W, H, new File(dir, "29-external-closed.png"));
+        System.out.println("external text close -> " + events10);
+
         System.out.println("preview done");
+    }
+
+    /** 与 DeskWindows.createClientWindow(PIXELS) 相同几何：{x, y, w, h} */
+    static float[] pixelWindowGeom(int cw, int ch) {
+        float maxW = W * 0.80f;
+        float maxH = Math.max(120f * d, (H - topBarH - 44f * d) * 0.80f);
+        float sc = Math.min(maxW / cw, maxH / ch);
+        if (sc <= 0f) sc = 0.1f;
+        float ww = Math.max(180f * d, cw * sc);
+        float wh = 36f * d + Math.max(90f * d, ch * sc);
+        float cx = W / 2f, cy = topBarH + (H - topBarH) / 2f;
+        return new float[]{cx - ww / 2f, cy - wh / 2f, ww, wh};
+    }
+
+    static float[] textWindowGeom(int cols, int rows) {
+        float cellW = 12f * d * 0.61f, cellH = 16f * d, pad = 12f * d;
+        float ww = Math.max(240f * d, Math.min(W * 0.86f, cols * cellW + 2f * pad));
+        float wh = 36f * d + Math.max(90f * d, Math.min(H * 0.66f, rows * cellH + 2f * pad));
+        float cx = W / 2f, cy = topBarH + (H - topBarH) / 2f;
+        return new float[]{cx - ww / 2f, cy - wh / 2f, ww, wh};
+    }
+
+    /** 画一帧假的「VS Code 风格」像素画面，转成 RGBA_8888 字节序（R,G,B,A） */
+    static byte[] fakeCodeFrame(int w, int h) {
+        java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = bi.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+        java.awt.Color bg = new java.awt.Color(0x1e1e1e);
+        g.setColor(bg); g.fillRect(0, 0, w, h);
+        // 标题栏
+        g.setColor(new java.awt.Color(0x323233)); g.fillRect(0, 0, w, 30);
+        g.setColor(new java.awt.Color(0xe95420));
+        g.fillOval(12, 9, 12, 12);
+        g.setColor(new java.awt.Color(0x3c3c3c));
+        g.fillRoundRect(38, 6, 260, 18, 9, 9);
+        g.setColor(new java.awt.Color(0xcccccc));
+        g.setFont(new java.awt.Font("Noto Sans CJK SC", java.awt.Font.PLAIN, 11));
+        g.drawString("Visual Studio Code  ·  auraasl-phone  ·  窗口协议 v1", 46, 19);
+        // 菜单
+        g.setColor(new java.awt.Color(0xcccccc));
+        g.drawString("文件  编辑  选择  查看  转到  运行  终端  帮助", 330, 19);
+        // 活动栏
+        g.setColor(new java.awt.Color(0x333333)); g.fillRect(0, 30, 44, h - 30 - 24);
+        g.setColor(new java.awt.Color(0x858585));
+        for (int i = 0; i < 4; i++) g.fillRoundRect(13, 46 + i * 42, 18, 18, 4, 4);
+        g.setColor(new java.awt.Color(0xe95420)); g.fillRect(0, 46, 2, 18);
+        // 侧边栏
+        g.setColor(new java.awt.Color(0x252526)); g.fillRect(44, 30, 186, h - 30 - 24);
+        g.setColor(new java.awt.Color(0xbbbbbb));
+        g.setFont(new java.awt.Font("Noto Sans CJK SC", java.awt.Font.BOLD, 11));
+        g.drawString("资源管理器", 56, 48);
+        g.setColor(new java.awt.Color(0x8a8a8a));
+        g.setFont(new java.awt.Font("Noto Sans CJK SC", java.awt.Font.PLAIN, 11));
+        g.drawString("AURAASL", 56, 72);
+        String[] tree = {"v Desktop", "  v aura-display", "      main.py", "      protocol.md", "v Documents", "      notes.md", "> Downloads", "> 共享文件夹"};
+        for (int i = 0; i < tree.length; i++) {
+            if (i == 2) { g.setColor(new java.awt.Color(0x37373d)); g.fillRect(44, 84 + i * 24, 186, 22); }
+            g.setColor(i == 2 ? new java.awt.Color(0xffffff) : new java.awt.Color(0xcccccc));
+            g.drawString(tree[i], 58, 99 + i * 24);
+        }
+        // 标签栏 / 编辑区
+        int ex = 230, ew = w - ex - 58;
+        g.setColor(new java.awt.Color(0x2d2d2d)); g.fillRect(ex, 30, ew, 30);
+        g.setColor(new java.awt.Color(0x1e1e1e)); g.fillRect(ex, 30, 150, 30);
+        g.setColor(new java.awt.Color(0x007acc)); g.fillRect(ex, 58, 150, 2);
+        g.setColor(new java.awt.Color(0xffffff));
+        g.drawString("main.py", ex + 14, 49);
+        g.setColor(new java.awt.Color(0x3c3c3c)); g.fillRect(ex + 150, 30, 1, 30);
+        g.setColor(new java.awt.Color(0x858585));
+        g.drawString("aura-display  ›  main.py  ›  ...", ex + 12, 78);
+        String[] code = {
+                "from aura_display import AuraDisplay",
+                "",
+                "d = AuraDisplay.connect()",
+                "win = d.create_pixels('AuraASL Demo', 960, 600)",
+                "fb = Framebuffer(960, 600)",
+                "fb.fill('#1e1e1e')",
+                "fb.text(24, 48, 'Hello from the guest', '#e95420')",
+                "d.set_pixels(win, fb)",
+                "",
+                "for ev in d.events():",
+                "    if ev.type == 'key' and ev.key == 'Ctrl+Q':",
+                "        d.close(win)",
+        };
+        int[] kw = null;
+        g.setFont(new java.awt.Font("Noto Sans Mono CJK SC", java.awt.Font.PLAIN, 12));
+        for (int i = 0; i < code.length; i++) {
+            int y = 108 + i * 22;
+            g.setColor(new java.awt.Color(0x858585));
+            g.drawString(String.format("%2d", i + 1), ex + 10, y);
+            String line = code[i];
+            int x = ex + 38;
+            // 简单着色：关键字橙 / 字符串绿 / 标识符浅蓝 / 其余灰白
+            String[] parts = line.split("(?<=\\b)|(?=\\b)");
+            for (String p : parts) {
+                int col = 0xd4d4d4;
+                if (p.matches("\\b(import|from|for|if|in|and|def|return)\\b")) col = 0xc586c0;
+                else if (p.startsWith("'")) col = 0xce9178;
+                else if (p.matches("\\b(s|x|y|fb|d|ev|type|key)\\b")) col = 0x9cdcfe;
+                else if (p.matches("\\b(true|True|False)\\b")) col = 0x569cd6;
+                g.setColor(new java.awt.Color(col));
+                g.drawString(p, x, y);
+                x += g.getFontMetrics().stringWidth(p);
+            }
+        }
+        // 右侧 minimap 细条
+        g.setColor(new java.awt.Color(0x1e1e1e)); g.fillRect(w - 58, 62, 58, h - 62 - 24);
+        g.setColor(new java.awt.Color(0x33373d));
+        for (int i = 0; i < 9; i++) {
+            g.fillRect(w - 50, 74 + i * 14, 24 + (i * 7 % 18), 4);
+        }
+        // 状态栏
+        g.setColor(new java.awt.Color(0x007acc)); g.fillRect(0, h - 24, w, 24);
+        g.setColor(java.awt.Color.WHITE);
+        g.setFont(new java.awt.Font("Noto Sans CJK SC", java.awt.Font.PLAIN, 11));
+        g.drawString("main  UTF-8  Python 3.11     auraasl-phone", 12, h - 8);
+        g.drawString("Ln 7, Col 1   Spaces: 4", w - 150, h - 8);
+        g.dispose();
+        int[] argb = bi.getRGB(0, 0, w, h, null, 0, w);
+        byte[] out = new byte[w * h * 4];
+        for (int i = 0, j = 0; i < argb.length; i++, j += 4) {
+            int c = argb[i];
+            out[j] = (byte) ((c >> 16) & 0xFF);
+            out[j + 1] = (byte) ((c >> 8) & 0xFF);
+            out[j + 2] = (byte) (c & 0xFF);
+            out[j + 3] = (byte) ((c >>> 24) & 0xFF);
+        }
+        return out;
+    }
+
+    static String fakeServiceText() {
+        return "AuraASL Display Service 1.34  ·  本地窗口协议（文本网格模式）\n"
+                + "client=demo-text   window=62x13   desktop=com.AuraASL.desktop\n"
+                + "+------------------------------------------------------------+\n"
+                + "|  rootfs 里的程序 -> 核心 127.0.0.1:端口 -> 桌面本地渲染      |\n"
+                + "|  协议: HELLO / CREATE TEXT|PIXELS / TEXT / PIXELS / TITLE    |\n"
+                + "+------------------------------------------------------------+\n"
+                + "  [OK] 显示服务已注册，核心已开放窗口接口\n"
+                + "  [OK] 该窗口由外部程序创建，桌面只负责渲染与输入回传\n"
+                + "  [OK] 点按本窗口会向客户程序回传指针坐标（字符格）\n"
+                + "  提示: python3 /usr/local/bin/aura_display.py --demo\n";
     }
 }

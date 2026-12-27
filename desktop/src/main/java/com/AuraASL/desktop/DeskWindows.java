@@ -1,5 +1,6 @@
 package com.AuraASL.desktop;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -18,6 +19,10 @@ final class DeskWindows {
     static final int APP_EDITOR = 2;
     static final int APP_SETTINGS = 3;
     static final int APP_ABOUT = 4;
+    /* 外部客户程序窗口（1.4 显示服务）：TEXT 文本网格 / PIXELS RGBA 像素帧 */
+    static final int APP_CLIENT = 5;
+    static final int CLIENT_TEXT = 0;
+    static final int CLIENT_PIXELS = 1;
     static final String[] NAMES = {"文件", "终端", "文本编辑器", "设置", "关于"};
 
     static final int TAP_NONE = 0;
@@ -77,6 +82,19 @@ final class DeskWindows {
         String editorPath;
         float saveL, saveT, saveR, saveB;
         boolean saveShown;
+
+        // 外部客户程序窗口
+        int clientId, clientKind, clientW, clientH;   // clientW/H：文本=列/行；像素=客户像素尺寸
+        String clientName, clientTitle, clientText;
+        ExternalInput clientSink;
+        Bitmap clientBitmap, clientScaled;
+        int clientScaledW, clientScaledH;
+        // 最近一次绘制的客户内容几何（屏幕坐标 / 像素），用于把触控换算成客户坐标
+        float clientPadX, clientPadY, clientCellW, clientCellH;
+        float clientImgX, clientImgY, clientImgW, clientImgH;
+        int clientCols, clientRows;
+
+        boolean isClient() { return app == APP_CLIENT; }
 
         // 双指滚轮：内容纵向滚动（像素）
         float scrollY;
@@ -143,6 +161,8 @@ final class DeskWindows {
     private final ArrayList<Win> wins = new ArrayList<>();
     private Win textFocus;
     private int cascade;
+    private final java.util.concurrent.atomic.AtomicInteger clientSeq =
+            new java.util.concurrent.atomic.AtomicInteger(1);
 
     private float W, H, topBar;
 
@@ -249,20 +269,38 @@ final class DeskWindows {
     }
 
     void focusIfText(Win w) {
-        if (w != null && w.isText()) textFocus = w;
+        if (w != null && (w.isText() || w.isClient())) textFocus = w;
     }
 
-    void close(Win w) {
+    /** 关闭窗口并释放资源；notifyClient 时通知外部客户程序（用户点关闭 / 退出桌面） */
+    private void removeWin(Win w, boolean notifyClient) {
+        if (w == null) return;
         wins.remove(w);
         if (textFocus == w) textFocus = null;
         if (w.term != null) w.term.close();
+        if (w.isClient()) {
+            if (w.clientBitmap != null) {
+                try { w.clientBitmap.recycle(); } catch (Throwable ignored) { }
+                w.clientBitmap = null;
+            }
+            if (w.clientScaled != null) {
+                try { w.clientScaled.recycle(); } catch (Throwable ignored) { }
+                w.clientScaled = null;
+            }
+            w.clientScaledW = w.clientScaledH = 0;
+            if (notifyClient && w.clientSink != null) {
+                try { w.clientSink.onClosed(w.clientId); } catch (Throwable ignored) { }
+            }
+        }
     }
 
-    /** 退出桌面：关掉所有终端会话（否则核心里的 shell 会一直挂着） */
+    void close(Win w) {
+        removeWin(w, true);
+    }
+
+    /** 退出桌面：关掉所有终端会话（否则核心里的 shell 会一直挂着），并通知外部窗口 */
     void shutdown() {
-        for (Win w : new ArrayList<>(wins)) {
-            if (w.term != null) w.term.close();
-        }
+        for (Win w : new ArrayList<>(wins)) removeWin(w, true);
         wins.clear();
         textFocus = null;
     }
@@ -306,6 +344,163 @@ final class DeskWindows {
             return h;
         }
         return null;
+    }
+
+    // ---------------- 外部客户程序窗口（显示服务） ----------------
+
+    int allocClientId() {
+        return clientSeq.getAndIncrement();
+    }
+
+    private Win findClient(int id) {
+        for (int i = wins.size() - 1; i >= 0; i--) {
+            Win w = wins.get(i);
+            if (w.app == APP_CLIENT && w.clientId == id) return w;
+        }
+        return null;
+    }
+
+    boolean isClient(Win w) {
+        return w != null && w.app == APP_CLIENT;
+    }
+
+    /**
+     * 按客户程序的规格创建窗口：TEXT 为 cols×rows 字符网格（窗口随格子数定尺寸），
+     * PIXELS 按像素尺寸等比铺满屏幕内可用区域（窗口内容区与客户坐标一一对应缩放）。
+     */
+    Win createClientWindow(int id, String client, String title, int width, int height, int kind,
+                           ExternalInput sink) {
+        if (findClient(id) != null) return findClient(id);
+        Win w = new Win(APP_CLIENT);
+        w.clientId = id;
+        w.clientName = client == null ? "" : client;
+        w.clientTitle = title == null ? "" : title;
+        w.clientKind = kind == CLIENT_PIXELS ? CLIENT_PIXELS : CLIENT_TEXT;
+        w.clientSink = sink;
+        w.clientW = Math.max(1, width);
+        w.clientH = Math.max(1, height);
+        if (w.clientKind == CLIENT_TEXT) {
+            w.clientW = Math.min(1000, w.clientW);
+            w.clientH = Math.min(400, w.clientH);
+            float cellW = 12f * d * 0.61f;      // 与 drawClient 的等宽字体对应
+            float cellH = 16f * d;
+            float pad = 12f * d;
+            w.w = Ui.clamp(w.clientW * cellW + 2f * pad, 240f * d, W * 0.86f);
+            w.h = headerH() + Ui.clamp(w.clientH * cellH + 2f * pad, 90f * d, H * 0.66f);
+        } else {
+            float maxW = W * 0.80f;
+            float maxH = Math.max(120f * d, (H - topBar - 44f * d) * 0.80f);
+            float sc = Math.min(maxW / w.clientW, maxH / w.clientH);
+            if (sc <= 0f) sc = 0.1f;
+            w.w = Math.max(180f * d, w.clientW * sc);
+            w.h = headerH() + Math.max(90f * d, w.clientH * sc);
+        }
+        float cx = W / 2f, cy = topBar + (H - topBar) / 2f;
+        w.x = cx - w.w / 2f;
+        w.y = cy - w.h / 2f;
+        wins.add(w);
+        clamp(w);
+        textFocus = w;      // 新窗口获得输入焦点
+        if (host.keyboardOpen()) fitOne(w, host.keyboardTop());
+        return w;
+    }
+
+    void setClientTitle(int id, String title) {
+        Win w = findClient(id);
+        if (w == null) return;
+        w.clientTitle = title == null ? "" : title;
+    }
+
+    void setClientText(int id, String text) {
+        Win w = findClient(id);
+        if (w == null) return;
+        w.clientText = text == null ? "" : text;
+    }
+
+    boolean setClientPixels(int id, int width, int height, byte[] rgba) {
+        Win w = findClient(id);
+        if (w == null || width < 1 || height < 1 || rgba == null || rgba.length != width * height * 4) {
+            return false;
+        }
+        int n = width * height;
+        int[] px = new int[n];
+        for (int i = 0, j = 0; i < n; i++, j += 4) {
+            int r = rgba[j] & 0xFF, g = rgba[j + 1] & 0xFF, b = rgba[j + 2] & 0xFF, a = rgba[j + 3] & 0xFF;
+            px[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        try {
+            Bitmap bm = Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888);
+            if (w.clientBitmap != null) {
+                try { w.clientBitmap.recycle(); } catch (Throwable ignored) { }
+            }
+            if (w.clientScaled != null) {
+                try { w.clientScaled.recycle(); } catch (Throwable ignored) { }
+                w.clientScaled = null;
+            }
+            w.clientBitmap = bm;
+            w.clientW = width;
+            w.clientH = height;
+            w.clientScaledW = w.clientScaledH = 0;
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 客户程序主动关闭（核心转来的 CLOSE 命令）：不再回调 onClosed，避免重复 CLOSED */
+    void closeClientWindow(int id) {
+        Win w = findClient(id);
+        if (w != null) removeWin(w, false);
+    }
+
+    /** 核心断开 / 桌面关闭：把所有外部窗口从桌面清掉（不回调已失效的客户端） */
+    void closeAllClients(boolean notifyClient) {
+        for (Win w : new ArrayList<>(wins)) {
+            if (w.app == APP_CLIENT) removeWin(w, notifyClient);
+        }
+    }
+
+    private static float clampF(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
+    private void sendClientInput(Win w, int type, int x, int y, String text) {
+        if (w == null || w.app != APP_CLIENT || w.clientSink == null || !wins.contains(w)) return;
+        try {
+            w.clientSink.onInput(w.clientId, type, x, y, text == null ? "" : text);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 触控 → 客户坐标：phase 0=按下 1=移动 2=抬起 */
+    void clientPointer(Win w, int phase, float sx, float sy) {
+        if (w == null || w.app != APP_CLIENT || w.clientSink == null || !wins.contains(w)) return;
+        int type = phase == 0 ? ExternalInput.POINTER_DOWN
+                : (phase == 1 ? ExternalInput.POINTER_MOVE : ExternalInput.POINTER_UP);
+        int cx, cy;
+        if (w.clientKind == CLIENT_TEXT) {
+            float cw = w.clientCellW > 0.01f ? w.clientCellW : 1f;
+            float ch = w.clientCellH > 0.01f ? w.clientCellH : 1f;
+            int cols = Math.max(1, w.clientCols), rows = Math.max(1, w.clientRows);
+            cx = (int) Math.floor((sx - w.clientPadX) / cw);
+            cy = (int) Math.floor((sy - w.clientPadY) / ch);
+            cx = Math.max(0, Math.min(cols - 1, cx));
+            cy = Math.max(0, Math.min(rows - 1, cy));
+        } else {
+            if (w.clientImgW <= 0.01f || w.clientImgH <= 0.01f) return;
+            float fx = (sx - w.clientImgX) / w.clientImgW;
+            float fy = (sy - w.clientImgY) / w.clientImgH;
+            cx = (int) Math.floor(clampF(fx, 0f, 0.9999f) * w.clientW);
+            cy = (int) Math.floor(clampF(fy, 0f, 0.9999f) * w.clientH);
+            cx = Math.max(0, Math.min(w.clientW - 1, cx));
+            cy = Math.max(0, Math.min(w.clientH - 1, cy));
+        }
+        sendClientInput(w, type, cx, cy, "");
+    }
+
+    void sendClientKey(Win w, String token) {
+        if (w == null || w.app != APP_CLIENT || token == null) return;
+        sendClientInput(w, ExternalInput.KEY, 0, 0, token);
     }
 
     // ---------------- 双指滚轮 ----------------
@@ -527,12 +722,23 @@ final class DeskWindows {
         return w;
     }
 
+    /** 当前键盘输入目标：终端 / 编辑器 / 外部客户窗口都接键盘 */
+    private Win inputTarget() {
+        if (textFocus != null && wins.contains(textFocus) && textFocus.app == APP_CLIENT) return textFocus;
+        return focusedText();
+    }
+
     private boolean isTerminal(Win w) {
         return w != null && w.app == APP_TERMINAL && w.term != null;
     }
 
     void typeChar(char c) {
-        Win w = targetOrOpen();
+        Win w = inputTarget();
+        if (w != null && w.app == APP_CLIENT) {
+            sendClientKey(w, String.valueOf(c));
+            return;
+        }
+        w = targetOrOpen();
         if (w.app == APP_EDITOR) {
             w.buf.insert(c);
             w.followCaret = true;
@@ -542,9 +748,11 @@ final class DeskWindows {
     }
 
     void backspace() {
-        Win w = focusedText();
+        Win w = inputTarget();
         if (w == null) return;
-        if (w.app == APP_EDITOR) {
+        if (w.app == APP_CLIENT) {
+            sendClientKey(w, "Backspace");
+        } else if (w.app == APP_EDITOR) {
             w.buf.backspace();
             w.followCaret = true;
         } else if (w.term != null) {
@@ -553,9 +761,11 @@ final class DeskWindows {
     }
 
     void deleteForward() {
-        Win w = focusedText();
+        Win w = inputTarget();
         if (w == null) return;
-        if (w.app == APP_EDITOR) {
+        if (w.app == APP_CLIENT) {
+            sendClientKey(w, "Delete");
+        } else if (w.app == APP_EDITOR) {
             w.buf.deleteForward();
             w.followCaret = true;
         } else if (w.term != null) {
@@ -564,9 +774,11 @@ final class DeskWindows {
     }
 
     void tab() {
-        Win w = focusedText();
+        Win w = inputTarget();
         if (w == null) return;
-        if (w.app == APP_EDITOR) {
+        if (w.app == APP_CLIENT) {
+            sendClientKey(w, "Tab");
+        } else if (w.app == APP_EDITOR) {
             w.buf.insert("  ");
             w.followCaret = true;
         } else if (w.term != null) {
@@ -575,9 +787,11 @@ final class DeskWindows {
     }
 
     void enter() {
-        Win w = focusedText();
+        Win w = inputTarget();
         if (w == null) return;
-        if (w.app == APP_EDITOR) {
+        if (w.app == APP_CLIENT) {
+            sendClientKey(w, "Enter");
+        } else if (w.app == APP_EDITOR) {
             w.buf.insert('\n');
             w.followCaret = true;
         } else if (w.term != null) {
@@ -586,8 +800,16 @@ final class DeskWindows {
     }
 
     void arrow(int dir) {
-        Win w = focusedText();
+        Win w = inputTarget();
         if (w == null) return;
+        if (w.app == APP_CLIENT) {
+            String k = dir == KeyboardLayout.ACT_LEFT ? "Left"
+                    : dir == KeyboardLayout.ACT_RIGHT ? "Right"
+                    : dir == KeyboardLayout.ACT_UP ? "Up"
+                    : dir == KeyboardLayout.ACT_DOWN ? "Down" : null;
+            if (k != null) sendClientKey(w, k);
+            return;
+        }
         if (w.app == APP_EDITOR) {
             if (dir == KeyboardLayout.ACT_LEFT) w.buf.moveLeft();
             else if (dir == KeyboardLayout.ACT_RIGHT) w.buf.moveRight();
@@ -604,9 +826,13 @@ final class DeskWindows {
         }
     }
 
-    /** Ctrl+字母：终端里发对应的控制字节（Ctrl+C=0x03、Ctrl+L=0x0C…） */
+    /** Ctrl+字母：终端里发对应的控制字节（Ctrl+C=0x03、Ctrl+L=0x0C…）；外部窗口发 "Ctrl+X" */
     void controlChar(char c) {
-        Win w = focusedText();
+        Win w = inputTarget();
+        if (w != null && w.app == APP_CLIENT) {
+            sendClientKey(w, "Ctrl+" + Character.toUpperCase(c));
+            return;
+        }
         if (!isTerminal(w)) return;
         int up = Character.toUpperCase(c);
         if (up >= '@' && up <= '_') {
@@ -614,10 +840,11 @@ final class DeskWindows {
         }
     }
 
-    /** Esc 键：终端里当转义键发给 PTY */
+    /** Esc 键：终端里当转义键发给 PTY；外部窗口发 "Escape" */
     void sendEsc() {
-        Win w = focusedText();
-        if (isTerminal(w)) w.term.write(new byte[]{0x1B});
+        Win w = inputTarget();
+        if (w != null && w.app == APP_CLIENT) sendClientKey(w, "Escape");
+        else if (isTerminal(w)) w.term.write(new byte[]{0x1B});
     }
 
     // ---------------- 内容点击 ----------------
@@ -667,6 +894,10 @@ final class DeskWindows {
                 saveGuestFile(w);
                 return TAP_NONE;
             }
+            textFocus = w;
+            return TAP_NONE;
+        }
+        if (w.app == APP_CLIENT) {
             textFocus = w;
             return TAP_NONE;
         }
@@ -847,6 +1078,10 @@ final class DeskWindows {
                     + (w.editorName == null || w.editorName.isEmpty() ? "未命名" : w.editorName);
             case APP_FILES: return "文件 — " + fileTitleSuffix(w.filesPath);
             case APP_SETTINGS: return "设置";
+            case APP_CLIENT: {
+                String t = w.clientTitle == null || w.clientTitle.isEmpty() ? "外部窗口" : w.clientTitle;
+                return w.clientName == null || w.clientName.isEmpty() ? t : t + " — " + w.clientName;
+            }
             default: return "关于 AuraASL 桌面";
         }
     }
@@ -907,6 +1142,7 @@ final class DeskWindows {
                 case APP_EDITOR: drawEditor(c, w, w.x, w.y + hh, w.w, w.h - hh); break;
                 case APP_FILES: drawFiles(c, w, w.x, w.y + hh, w.w, w.h - hh); break;
                 case APP_SETTINGS: drawSettings(c, w, w.x, w.y + hh, w.w, w.h - hh); break;
+                case APP_CLIENT: drawClient(c, w, w.x, w.y + hh, w.w, w.h - hh); break;
                 default: drawAbout(c, w, w.x, w.y + hh, w.w, w.h - hh); break;
             }
         } finally {
@@ -1453,6 +1689,96 @@ final class DeskWindows {
         }
     }
 
+    // ---------------- 外部客户程序窗口 ----------------
+
+    private static final int CLIENT_BG = 0xFF1E1F22;
+
+    /**
+     * 外部窗口内容：文本按等宽网格画；像素帧按客户尺寸等比缩放（保持宽高比、居中、黑边），
+     * 同时记下内容区几何，触控按它换算成客户坐标回传。
+     */
+    private void drawClient(Canvas c, Win w, float x, float y, float ww, float hh) {
+        Ui u = ui;
+        u.f.setStyle(Paint.Style.FILL);
+        u.f.setColor(w.clientKind == CLIENT_TEXT ? 0xFF1B1C1F : 0xFF141518);
+        c.drawRect(x, y, x + ww, y + hh, u.f);
+
+        if (w.clientKind == CLIENT_TEXT) {
+            termPaint.setTypeface(Ui.MONO);
+            termPaint.setTextSize(12f * d);
+            Paint.FontMetrics fm = termPaint.getFontMetrics();
+            float cellW = termPaint.measureText("M");
+            if (cellW < 1f) cellW = 12f * d * 0.6f;
+            float cellH = (float) Math.ceil(fm.descent - fm.ascent + fm.leading);
+            if (cellH < 1f) cellH = 16f * d;
+            float pad = 12f * d;
+            int cols = Math.max(1, (int) ((ww - 2f * pad) / cellW));
+            int rows = Math.max(1, (int) ((hh - 2f * pad) / cellH));
+            w.clientPadX = x + pad;
+            w.clientPadY = y + pad;
+            w.clientCellW = cellW;
+            w.clientCellH = cellH;
+            w.clientCols = cols;
+            w.clientRows = rows;
+
+            termPaint.setStyle(Paint.Style.FILL);
+            termPaint.setColor(0xFFD4D4D4);
+            String text = w.clientText;
+            if (text == null || text.isEmpty()) {
+                termPaint.setColor(0xFF7A8085);
+                c.drawText("外部窗口（等待客户程序推送文本…）", x + pad, y + pad - fm.ascent, termPaint);
+                return;
+            }
+            String[] lines = text.split("\n", -1);
+            for (int r = 0; r < Math.min(rows, lines.length); r++) {
+                String line = lines[r];
+                if (line.length() > cols) line = line.substring(0, cols);
+                c.drawText(line, x + pad, y + pad + r * cellH - fm.ascent, termPaint);
+            }
+            return;
+        }
+
+        // PIXELS
+        w.clientPadX = x;
+        w.clientPadY = y;
+        if (w.clientBitmap == null) {
+            termPaint.setTypeface(android.graphics.Typeface.DEFAULT);
+            termPaint.setTextSize(12f * d);
+            termPaint.setStyle(Paint.Style.FILL);
+            termPaint.setColor(0xFF7A8085);
+            c.drawText("外部窗口（等待客户程序推送像素帧…）", x + 14f * d, y + 22f * d, termPaint);
+            w.clientImgW = 0f;
+            w.clientImgH = 0f;
+            return;
+        }
+        int bw = w.clientBitmap.getWidth(), bh = w.clientBitmap.getHeight();
+        if (bw < 1 || bh < 1) return;
+        float sc = Math.min(ww / bw, hh / bh);
+        int dw = Math.max(1, Math.round(bw * sc)), dh = Math.max(1, Math.round(bh * sc));
+        Bitmap img = w.clientBitmap;
+        if (dw != bw || dh != bh) {
+            if (w.clientScaled == null || w.clientScaledW != dw || w.clientScaledH != dh) {
+                if (w.clientScaled != null) {
+                    try { w.clientScaled.recycle(); } catch (Throwable ignored) { }
+                }
+                try {
+                    w.clientScaled = Bitmap.createScaledBitmap(w.clientBitmap, dw, dh, true);
+                } catch (Throwable t) {
+                    w.clientScaled = null;
+                }
+                w.clientScaledW = dw;
+                w.clientScaledH = dh;
+            }
+            if (w.clientScaled != null) img = w.clientScaled;
+        }
+        float left = x + (ww - dw) / 2f, top = y + (hh - dh) / 2f;
+        w.clientImgX = left;
+        w.clientImgY = top;
+        w.clientImgW = dw;
+        w.clientImgH = dh;
+        c.drawBitmap(img, left, top, null);
+    }
+
     // ---------------- 设置 ----------------
 
     // ---------------- 设置 ----------------
@@ -1461,7 +1787,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.3 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.4 · 显示服务 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {
@@ -1513,12 +1839,12 @@ final class DeskWindows {
         u.setText(u.t, 18f * d, 0xFF2E3436, true);
         u.textC(c, "AuraASL 桌面", cx, y + 78f * d, u.t);
         u.setText(u.t, 11.5f * d, 0xFF6E7478, false);
-        u.textC(c, "版本 1.3 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
+        u.textC(c, "版本 1.4 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
 
         String[] info = {
                 "包名　com.AuraASL.desktop",
-                "终端　连接核心 PTY（真实 bash）",
-                "文件　核心 rootfs + 手机共享文件夹",
+                "终端　核心 PTY（真实 bash）· 文件　核心 rootfs",
+                "窗口　显示服务已向核心开放（外部程序可开窗）",
                 "交互　直接触控 · 长按选词复制 · 双指滚轮",
         };
         u.setText(u.t, 11.5f * d, 0xFF4F555A, false);

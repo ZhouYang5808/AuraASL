@@ -744,6 +744,7 @@ public final class RootfsManager {
         ensureBashNoJobControl();
         ensureBootScript();
         ensureInitBinary();
+        ensureDisplayClient();
     }
 
     /**
@@ -926,6 +927,41 @@ public final class RootfsManager {
             writeText(ver, want);
         } catch (Throwable t) {
             android.util.Log.w("AuraRootfs", "安装静态探针失败: " + t);
+        }
+    }
+
+    /**
+     * 显示服务示例客户端（1.34）：静态二进制 /usr/local/bin/aura-display。
+     * rootfs 里的程序（或 shell 里手动跑）用它验证窗口协议：text / pixels / listen。
+     */
+    private void ensureDisplayClient() {
+        File f = new File(rootfsDir, "usr/local/bin/aura-display");
+        File ver = new File(rootfsDir, "usr/local/bin/.aura-display.ver");
+        String want = "1-" + Build.VERSION.SDK_INT;
+        try {
+            String have = "";
+            if (ver.isFile() && ver.length() < 64) {
+                byte[] b = new byte[(int) ver.length()];
+                try (FileInputStream in = new FileInputStream(ver)) {
+                    int n = in.read(b);
+                    if (n > 0) have = new String(b, 0, n, StandardCharsets.UTF_8);
+                }
+            }
+            if (f.isFile() && f.length() > 100 * 1024 && want.equals(have)) return;
+
+            File tmp = new File(f.getPath() + ".tmp");
+            try (InputStream in = ctx.getAssets().open("aura-display");
+                 OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.renameTo(f);
+            android.system.Os.chmod(f.getAbsolutePath(), 0755);
+            writeText(ver, want);
+        } catch (Throwable t) {
+            android.util.Log.w("AuraRootfs", "安装 aura-display 失败: " + t);
         }
     }
 

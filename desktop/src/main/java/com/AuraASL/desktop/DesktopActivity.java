@@ -11,6 +11,8 @@ import android.view.WindowManager;
  */
 public class DesktopActivity extends Activity {
     private DesktopView view;
+    private DesktopDisplay display;
+    private CoreDisplayService displayService;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -20,6 +22,10 @@ public class DesktopActivity extends Activity {
         view = new DesktopView(this, new CoreTerminalBackend.Factory(getApplicationContext()),
                 new CoreFileService.Factory(getApplicationContext()));
         setContentView(view);
+        // 显示服务：把桌面的 IAuraDisplay 注册给核心，rootfs 里的客户程序即可让桌面开窗（1.4）
+        display = new DesktopDisplay(view);
+        displayService = new CoreDisplayService(getApplicationContext(), display);
+        displayService.start();
         applyImmersive();
     }
 
@@ -48,6 +54,7 @@ public class DesktopActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (displayService != null) displayService.stop();
         if (view != null) view.shutdown();
         super.onDestroy();
     }

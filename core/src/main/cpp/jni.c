@@ -140,5 +140,5 @@ Java_com_auraasl_core_Native_version(JNIEnv *env, jclass cls)
      * （这次就是靠 "err=95" 这种日志格式才反推出设备上跑的是旧核心）。
      */
     return (*env)->NewStringUTF(env,
-        "AuraASL/1.33 (built " __DATE__ " " __TIME__ ")");
+        "AuraASL/1.34 (built " __DATE__ " " __TIME__ ")");
 }

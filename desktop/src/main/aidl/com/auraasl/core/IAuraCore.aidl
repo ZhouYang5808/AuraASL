@@ -2,6 +2,7 @@ package com.auraasl.core;
 
 import com.auraasl.core.IPrepareCallback;
 import com.auraasl.core.SessionHandle;
+import com.auraasl.core.IAuraDisplay;
 
 interface IAuraCore {
     boolean isReady();
@@ -22,4 +23,8 @@ interface IAuraCore {
     String listGuestDir(String path);   /* 列出 rootfs / 手机共享目录（行协议） */
     String readGuestFile(String path, int maxBytes);   /* 读取 rootfs 文本文件（行协议） */
     String writeGuestFile(String path, String text);   /* 覆盖写入 rootfs 文本文件（行协议） */
+    /* 1.34 显示服务：桌面注册本地渲染的显示服务；客户程序经 getDisplay / displayPort 显示窗口 */
+    void registerDisplay(IAuraDisplay display, int protocolVersion);
+    IAuraDisplay getDisplay();
+    int displayPort();   /* 本地窗口协议 TCP 端口（127.0.0.1），0 表示未启动 */
 }

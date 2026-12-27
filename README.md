@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.33 · 桌面 1.3**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 / 终端 1.34 · 桌面 1.4**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,26 +15,26 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.33；桌面是独立应用 1.3，可单独安装，终端 / 文件功能需核心已安装 rootfs）：
+从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.4，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
-| `auraasl-core-1.33.apk` | AuraASL 核心 | `com.auraasl.core` |
-| `auraasl-shell-1.33.apk` | AuraASL 终端 | `com.auraasl.shell` |
-| `auraasl-desktop-1.3.apk` | AuraASL 桌面（图形化第四步，终端接核心 + 长按选词复制 + 文件浏览核心 rootfs） | `com.AuraASL.desktop` |
+| `auraasl-core-1.34.apk` | AuraASL 核心（含显示服务与窗口协议） | `com.auraasl.core` |
+| `auraasl-shell-1.34.apk` | AuraASL 终端 | `com.auraasl.shell` |
+| `auraasl-desktop-1.4.apk` | AuraASL 桌面（图形化第五步，文件浏览 rootfs + 显示服务外部窗口） | `com.AuraASL.desktop` |
 
 三个 APK 使用同一签名（核心与终端需同时安装，桌面可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
-adb install -r auraasl-core-1.33.apk
-adb install -r auraasl-shell-1.33.apk
-adb install -r auraasl-desktop-1.3.apk   # 可选：图形桌面（与核心同签名）
+adb install -r auraasl-core-1.34.apk
+adb install -r auraasl-shell-1.34.apk
+adb install -r auraasl-desktop-1.4.apk   # 可选：图形桌面（与核心同签名）
 ```
 
 ### 三步开始
@@ -44,7 +44,7 @@ adb install -r auraasl-desktop-1.3.apk   # 可选：图形桌面（与核心同�
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
 
-### AuraASL 桌面 1.3（图形化第四步）
+### AuraASL 桌面 1.4（图形化第五步）
 
 打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口与文件窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用；文件浏览读写的也是核心里的真实 rootfs）：
 
@@ -59,9 +59,10 @@ adb install -r auraasl-desktop-1.3.apk   # 可选：图形桌面（与核心同�
 - **终端长按选择文本（1.2）**：在终端内容区长按约 0.42 秒（轻震）选中按点所在的词（点在空白选中单格），不松手拖动可跨行扩展 / 反向选择；松手保留橙色高亮选区并浮出「复制 / 全选 / 取消」操作条：复制写入系统剪贴板并提示「已复制 N 个字符」，全选整段（含回滚历史），取消 / 点别处 / 返回键清除选区。选区按文档行列锚定，滚轮回滚、新输出刷新与键盘改变行数都不会跑偏。
 - **文件浏览核心 rootfs（1.3）**：点 Dock「文件」打开**主目录 `/root`**，4 列网格展示真实条目（文件夹 / 折角文档图标 + 名称 + 大小，隐藏 `.bashrc` 等点文件）：`Desktop / Documents / Downloads / Music / Pictures / Videos` 由核心在 rootfs 里自动补建，另有虚拟入口「共享文件夹」（→ 手机 `内部存储/AuraASL`，Linux 里即 `/mnt/phone`）；点文件夹进入、点路径条或「上一级」回上级（按返回键也能回上一级，最终可看到 `/` 的 bin/boot/etc/usr…）；双指滚轮滚动网格，路径条右侧显示项目数；读取失败显示原因并可点按重试。
 - **打开与保存文本（1.3）**：点文本文件（≤ 512 KB，最多读取 256 KB）在内置文本编辑器打开，编辑器标题与顶部显示文件名 / 路径，右上角橙色「保存」按钮写回 rootfs 并提示「已保存 文件名（大小）」；二进制文件或过大文件给出轻提示。终端里 `cd ~/Downloads && echo hi > a.txt` 新建的文件，在文件窗口点一下就能看到并打开。
+- **显示服务 · 外部客户程序窗口（1.4）**：核心在 `127.0.0.1` 开放本地窗口协议（端口写在 rootfs 的 `run/aura/display.port` 等文件），rootfs 里的程序（以及同签名 Android 应用经 `IAuraCore.getDisplay()`）可让桌面创建**外部窗口**：文本网格窗口（按列 / 行排版）或 RGBA 像素帧窗口（等比缩放居中显示，适合后续接入 VS Code 等图形程序适配层）；点按 / 拖动内容区按客户坐标回传指针事件，分体键盘的字符与功能键回传按键事件，× 关闭或客户断开时互相关闭；核心自带静态示例客户端 `/usr/local/bin/aura-display`（`aura-display text` / `aura-display pixels` / `aura-display listen`）。
 - **返回键逐层退出**：概览 → 选区 → 键盘 → 文件窗口上一级 → 最上层窗口 → 退出桌面。
 
-`dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图（共 25 张）：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器、长按拖图标、双指滚轮滚动、长按选词 / 拖动扩展 / 复制 / 全选 / 取消选区、文件主目录 / Downloads / 打开文本 / 保存 / 共享文件夹 / 根文件系统等。
+`dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图（共 29 张）：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器、长按拖图标、双指滚轮滚动、长按选词 / 拖动扩展 / 复制 / 全选 / 取消选区、文件主目录 / Downloads / 打开文本 / 保存 / 共享文件夹 / 根文件系统、外部像素窗口 / 拖动标题栏 / 外部文本网格窗口 / 关闭外部窗口等。
 
 ### 手机共享文件夹
 
@@ -193,7 +194,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 | 现象 | 处理 |
 |---|---|
-| `cd /mnt/phone` 报 `No such file or directory` | 确认核心 APK 为 1.33，覆盖安装后彻底结束两个 App 并新建会话 |
+| `cd /mnt/phone` 报 `No such file or directory` | 确认核心 APK 为 1.34，覆盖安装后彻底结束两个 App 并新建会话 |
 | `ping` 能解析域名，`git` / `curl` 报 `Could not resolve host` | DNS 服务器不可达或超时，修改 `/etc/resolv.conf`（见“已知限制”中的 DNS 一条） |
 | 迁移后 `codebuddy` 等命令 `command not found` | 核心界面点「补回旧版缺少的文件（npm 等）」，并确认 `/root/.bashrc` 中 PATH 未被覆盖 |
 | 终端整页无输出 | 查看 4 秒后屏幕上的核心日志，或按第「排查问题」中的 logcat 过滤查看 |
@@ -201,7 +202,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本 **1.33**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 / 终端 **1.34**、桌面 **1.4**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -237,7 +238,7 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-desktop/                               AuraASL 桌面 APK（1.3：1.37 文件应用接入核心 rootfs）
+desktop/                               AuraASL 桌面 APK（1.4：1.38 显示服务外部窗口）
   src/main/java/com/AuraASL/desktop/
     DesktopActivity.java               横屏全屏沉浸入口 + 返回键逐层退出 + 退出时关闭会话
     DesktopView.java                   桌面总装：顶栏 / Dock / 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动
@@ -250,20 +251,23 @@ desktop/                               AuraASL 桌面 APK（1.3：1.37 文件应
     TerminalBackend.java               终端后端接口（核心 PTY / 预览桩）
     CoreTerminalBackend.java           绑定 AuraASL 核心：openSession + PTY 读/写线程 + resize
     CoreClient.java                    核心 AIDL 绑定（同 shell）
+    ExternalInput.java                 外部客户窗口输入 / 关闭事件出口（纯 Java）
+    DesktopDisplay.java                IAuraDisplay 桌面实现：外部窗口创建 / 更新 / 关闭
+    CoreDisplayService.java            向核心注册显示服务（绑定 / 重连 / 解绑）
     Pty.java                           窗口大小 ioctl（native）
     SplitKeyboard.java                 半透明分体键盘：双指同按、Shift/Ctrl 锁存、滑入滑出动画
     KeyboardLayout.java                键盘几何与命中（纯 Java，可单测）
     TextBuffer.java                    编辑器文本缓冲（纯 Java，可单测）
     Wallpaper.java / Icons.java / Ui.java  壁纸渲染、手绘图标、绘制基础
-  src/main/aidl/com/auraasl/core/      IAuraCore / IPrepareCallback / SessionHandle（与核心一致）
+  src/main/aidl/com/auraasl/core/      IAuraCore / IPrepareCallback / SessionHandle / IAuraDisplay / IAuraInputCallback（与核心一致）
   src/main/cpp/pty.c                   桌面专用的 TIOCSWINSZ JNI（libauraasldesktop.so）
   src/test/java/.../DesktopCoreTest.java  桌面纯逻辑单测
 
-tools/                                 构建辅助（静态探针、系统调用表检查、终端测试、desktop 预览截图）
+tools/                                 构建辅助（静态探针、系统调用表检查、终端测试、desktop 预览截图、显示桥测试、aura-display 示例客户端）
 dist/                                  构建产物与发布包（dist/desktop-preview/ 为桌面效果图）
 CHANGELOG.md                           版本更新日志
 ```
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request：报告问题时请附上机型、Android 版本、APK 版本（`AuraASL/1.33` 构建串）以及相关 logcat 输出。
+欢迎提交 Issue 与 Pull Request：报告问题时请附上机型、Android 版本、APK 版本（`AuraASL/1.34` 构建串）以及相关 logcat 输出。

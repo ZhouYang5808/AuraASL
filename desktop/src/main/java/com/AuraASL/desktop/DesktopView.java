@@ -457,7 +457,13 @@ public final class DesktopView extends View {
                                 removeCallbacks(longPressTask);
                             }
                         }
-                        if (moved) continueGesture(dx, dy);
+                        if (moved) {
+                            // 外部像素/文本窗口：按住拖动 = 指针移动，不拖窗口
+                            if (gType == G_WIN_CONTENT && wins.isClient(gWin)) {
+                                wins.clientPointer(gWin, 1, x, y);
+                            }
+                            continueGesture(dx, dy);
+                        }
                         lastX = x;
                         lastY = y;
                     }
@@ -502,6 +508,9 @@ public final class DesktopView extends View {
                         gWin = null;
                         invalidate();
                         return true;
+                    }
+                    if (gType == G_WIN_CONTENT && wins.isClient(gWin)) {
+                        wins.clientPointer(gWin, 2, x, y);
                     }
                     if (iconDragging) {
                         int di = iconDragIdx;
@@ -619,6 +628,7 @@ public final class DesktopView extends View {
             } else {
                 gType = G_WIN_CONTENT;
                 wins.focusIfText(hit.win);
+                if (wins.isClient(hit.win)) wins.clientPointer(hit.win, 0, x, y);
             }
             return;
         }
@@ -701,6 +711,55 @@ public final class DesktopView extends View {
     void shutdown() {
         wins.shutdown();
         fileService.shutdown();
+    }
+
+    // ---------------- 外部客户程序窗口（显示服务，任意线程可调；内部转到界面线程） ----------------
+
+    /** 分配窗口 id 并排队创建（核心/客户程序在启动前就能拿到 id） */
+    public int extCreateWindow(final String client, final String title, final int width,
+                               final int height, final int kind, final ExternalInput sink) {
+        final int id = wins.allocClientId();
+        boolean ok = post(() -> {
+            wins.createClientWindow(id, client, title, width, height, kind, sink);
+            invalidate();
+        });
+        return ok ? id : 0;
+    }
+
+    public void extSetTitle(final int id, final String title) {
+        post(() -> {
+            wins.setClientTitle(id, title);
+            invalidate();
+        });
+    }
+
+    public void extSetText(final int id, final String text) {
+        post(() -> {
+            wins.setClientText(id, text);
+            invalidate();
+        });
+    }
+
+    public void extSetPixels(final int id, final int width, final int height, final byte[] rgba) {
+        if (rgba == null) return;
+        final byte[] copy = rgba;   // Binder 已复制；保留引用少一次拷贝
+        post(() -> {
+            if (wins.setClientPixels(id, width, height, copy)) invalidate();
+        });
+    }
+
+    public void extCloseWindow(final int id) {
+        post(() -> {
+            wins.closeClientWindow(id);
+            invalidate();
+        });
+    }
+
+    public void extCloseAll() {
+        post(() -> {
+            wins.closeAllClients(false);
+            invalidate();
+        });
     }
 
     /** 返回键：先关概览 → 收键盘 → 文件窗口返回上一级目录 → 关最上层窗口；都没有返回 false */

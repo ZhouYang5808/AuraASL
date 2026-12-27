@@ -152,6 +152,16 @@ if command -v javac >/dev/null 2>&1; then
         core/src/main/java/com/auraasl/core/GuestFiles.java
   java -cp /tmp/auraasl_guestftest com.auraasl.core.GuestFilesHostTest
 
+  # 核心显示桥（1.34）：真实 TCP 回环 + 行协议，验证桌面注册 / 窗口 / 像素 / 输入转发 / 重连清理
+  rm -rf /tmp/auraasl_displaytest && mkdir -p /tmp/auraasl_displaytest
+  javac -encoding UTF-8 -d /tmp/auraasl_displaytest \
+        -sourcepath tools/displaybridge-test/src \
+        core/src/main/java/com/auraasl/core/DisplayBridge.java \
+        tools/displaybridge-test/src/com/auraasl/core/IAuraDisplay.java \
+        tools/displaybridge-test/src/com/auraasl/core/IAuraInputCallback.java \
+        tools/displaybridge-test/src/com/auraasl/core/DisplayBridgeHostTest.java
+  timeout 60 java -cp /tmp/auraasl_displaytest com.auraasl.core.DisplayBridgeHostTest
+
   # 宿主端“截图机”：用最小 Android Canvas 兼容层直接跑真实 DesktopView，
   # 输出桌面 / 终端 / 分体键盘等状态图，核对布局（没有真机也能看效果）
   rm -rf /tmp/auraasl_deskprev && mkdir -p /tmp/auraasl_deskprev/classes /tmp/auraasl_deskprev/out
@@ -163,7 +173,8 @@ if command -v javac >/dev/null 2>&1; then
         "$DMAIN/TerminalEmulator.java" "$DMAIN/TerminalBackend.java" "$DMAIN/TerminalSession.java" \
         "$DMAIN/GuestFileService.java" "$DMAIN/GuestFileProto.java" \
         "$DMAIN/Ui.java" "$DMAIN/Icons.java" "$DMAIN/Wallpaper.java" \
-        "$DMAIN/SplitKeyboard.java" "$DMAIN/DeskWindows.java" "$DMAIN/DesktopView.java"
+        "$DMAIN/SplitKeyboard.java" "$DMAIN/DeskWindows.java" "$DMAIN/DesktopView.java" \
+        "$DMAIN/ExternalInput.java"
   java -Djava.awt.headless=true -cp /tmp/auraasl_deskprev/classes \
         com.auraasl.preview.PreviewMain /tmp/auraasl_deskprev/out | tail -n 1
 fi
@@ -206,6 +217,10 @@ if [ -n "$INIT_CC" ]; then
       tools/auraasl-init/auraasl-init.c tools/auraasl-init/tls_pad.S \
       -o core/src/main/assets/auraasl-init
   "$(dirname "$INIT_CC")/llvm-strip" core/src/main/assets/auraasl-init
+  # 显示服务示例客户端（1.34）：rootfs 里跑 aura-display text|pixels 就能让桌面开窗
+  "$INIT_CC" -static -O2 -Wall -Wextra tools/aura-display/aura-display.c \
+      -o core/src/main/assets/aura-display
+  "$(dirname "$INIT_CC")/llvm-strip" core/src/main/assets/aura-display
   TLS_ALIGN=$(readelf -lW core/src/main/assets/auraasl-init | awk '/TLS/{print $NF}' | head -1)
   echo "    $(du -h core/src/main/assets/auraasl-init | cut -f1)  PT_TLS align=$TLS_ALIGN"
   # bionic 硬性要求 aarch64 的 PT_TLS 对齐 >= 64，错了直接在真机 abort
