@@ -1,5 +1,6 @@
 package android.content;
 
+import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import java.util.HashMap;
 
@@ -10,6 +11,12 @@ public class Context {
     private final Resources res;
     private final HashMap<String, SharedPreferences> prefs = new HashMap<>();
     private final ClipboardManager clipboard = new ClipboardManager();
+    private final PackageManager pm = new PackageManager();
+    public String lastLaunched;
+
+    public PackageManager getPackageManager() { return pm; }
+
+    public void startActivity(Intent intent) { lastLaunched = intent == null ? null : intent.getClassName(); }
 
     public Context(float density) { res = new Resources(density); }
 

@@ -21,9 +21,13 @@ final class DeskWindows {
     static final int APP_ABOUT = 4;
     /* 外部客户程序窗口（1.4 显示服务）：TEXT 文本网格 / PIXELS RGBA 像素帧 */
     static final int APP_CLIENT = 5;
+    /** 浏览器：外部独立 APK（com.AuraASL.browser），不占桌面 Canvas 窗口，由 DesktopView 直接启动 */
+    static final int APP_BROWSER = 6;
+    /** 桌面 Dock / 概览里展示的应用数（文件、终端、编辑器、设置、关于、浏览器；不含外部客户窗口） */
+    static final int APP_COUNT = 6;
     static final int CLIENT_TEXT = 0;
     static final int CLIENT_PIXELS = 1;
-    static final String[] NAMES = {"文件", "终端", "文本编辑器", "设置", "关于"};
+    static final String[] NAMES = {"文件", "终端", "文本编辑器", "设置", "关于", "浏览器"};
 
     static final int TAP_NONE = 0;
     static final int TAP_SETTINGS_TOGGLE_KB = 1;

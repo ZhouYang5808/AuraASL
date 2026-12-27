@@ -46,8 +46,11 @@ public final class DesktopView extends View {
 
     private static final long LONG_PRESS_MS = 420;
 
-    private static final int DOCK_APPS = 5;      // 前 5 个是应用
-    private static final int DOCK_COUNT = 6;     // 最后一个是「显示应用程序」
+    private static final int DOCK_APPS = 6;      // 前 6 个是应用（最后一个是浏览器）
+    private static final int DOCK_COUNT = 7;     // 最后一个是「显示应用程序」
+
+    private static final String BROWSER_PKG = "com.AuraASL.browser";
+    private static final String BROWSER_CLS = "com.AuraASL.browser.BrowserActivity";
 
     private final float d;
     private final Ui ui;
@@ -116,6 +119,7 @@ public final class DesktopView extends View {
     private int batteryPct = 100;
     private String clockText = "";
     private boolean attached;
+    private boolean browserInstalled;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final DateTimeFormatter clockFmt = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.CHINA);
@@ -125,6 +129,7 @@ public final class DesktopView extends View {
             if (!attached) return;
             updateClock();
             readBattery();
+            refreshBrowserInstalled();
             invalidate();
             handler.postDelayed(this, 1000);
         }
@@ -277,6 +282,7 @@ public final class DesktopView extends View {
         attached = true;
         updateClock();
         readBattery();
+        refreshBrowserInstalled();
         handler.post(tick);
     }
 
@@ -376,13 +382,13 @@ public final class DesktopView extends View {
 
     private int overviewIconAt(float x, float y) {
         if (!overviewOpen) return -1;
-        float cellW = Math.min(112f * d, (W - 64f * d) / 5f);
+        float cellW = Math.min(112f * d, (W - 64f * d) / DeskWindows.APP_COUNT);
         float icon = Math.min(60f * d, cellW * 0.62f);
-        float totalW = 5 * cellW;
+        float totalW = DeskWindows.APP_COUNT * cellW;
         float startX = (W - totalW) / 2f;
         float cy = H * 0.45f;
         int app = (int) ((x - startX) / cellW);
-        if (app < 0 || app >= 5) return -1;
+        if (app < 0 || app >= DeskWindows.APP_COUNT) return -1;
         if (y >= cy - icon * 0.75f && y <= cy + icon * 0.9f) return app;
         return -1;
     }
@@ -671,8 +677,10 @@ public final class DesktopView extends View {
                 overviewOpen = !overviewOpen;
                 break;
             case G_DOCK:
-                if (gIndex >= 0 && gIndex < DOCK_APPS) launch(gIndex);
-                else if (gIndex == DOCK_APPS) overviewOpen = !overviewOpen;
+                if (gIndex >= 0 && gIndex < DOCK_APPS) {
+                    if (gIndex == DOCK_APPS - 1) launchBrowser();
+                    else launch(gIndex);
+                } else if (gIndex == DOCK_APPS) overviewOpen = !overviewOpen;
                 break;
             case G_WIN_CLOSE:
                 if (gWin != null) wins.close(gWin);
@@ -688,7 +696,8 @@ public final class DesktopView extends View {
                 else showHint("回收站是空的");
                 break;
             case G_OVERVIEW_ICON:
-                if (gIndex >= 0) launch(gIndex);
+                if (gIndex == DeskWindows.APP_COUNT - 1) launchBrowser();
+                else if (gIndex >= 0) launch(gIndex);
                 break;
             case G_OVERVIEW_BG:
                 overviewOpen = false;
@@ -711,6 +720,32 @@ public final class DesktopView extends View {
     private void launch(int app) {
         overviewOpen = false;
         wins.open(app);
+        invalidate();
+    }
+
+    /** 浏览器是独立 APK（com.AuraASL.browser），桌面只负责从 Dock / 概览启动它；未安装时给出提示。 */
+    private void refreshBrowserInstalled() {
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN);
+            i.setClassName(BROWSER_PKG, BROWSER_CLS);
+            browserInstalled = getContext().getPackageManager().resolveActivity(i, 0) != null;
+        } catch (Throwable t) {
+            browserInstalled = false;
+        }
+    }
+
+    private void launchBrowser() {
+        overviewOpen = false;
+        Intent i = new Intent(Intent.ACTION_MAIN);
+        i.setClassName(BROWSER_PKG, BROWSER_CLS);
+        i.addCategory(Intent.CATEGORY_LAUNCHER);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(i);
+        } catch (Throwable t) {
+            showHint("未安装 AuraASL 浏览器，请先安装 auraasl-browser-1.1.apk");
+            refreshBrowserInstalled();
+        }
         invalidate();
     }
 
@@ -893,8 +928,10 @@ public final class DesktopView extends View {
             }
             float isz = dockPitch * 0.76f;
             if (i < DOCK_APPS) {
-                Icons.app(c, u, i, cx, cy, isz);
-                if (wins.hasApp(i)) {
+                int app = i == DOCK_APPS - 1 ? DeskWindows.APP_BROWSER : i;
+                Icons.app(c, u, app, cx, cy, isz);
+                boolean running = app == DeskWindows.APP_BROWSER ? browserInstalled : wins.hasApp(app);
+                if (running) {
                     u.f.setStyle(Paint.Style.FILL);
                     u.f.setColor(Ui.ORANGE);
                     c.drawCircle(dockX + 5f * d, cy, 2f * d, u.f);
@@ -948,20 +985,21 @@ public final class DesktopView extends View {
         u.setText(u.t, 12f * d, 0xB3FFFFFF, false);
         u.textC(c, "搜索应用  （演示）", W / 2f, pt + ph / 2f, u.t);
 
-        float cellW = Math.min(112f * d, (W - 64f * d) / 5f);
+        float cellW = Math.min(112f * d, (W - 64f * d) / DeskWindows.APP_COUNT);
         float icon = Math.min(60f * d, cellW * 0.62f);
-        float totalW = 5 * cellW;
+        float totalW = DeskWindows.APP_COUNT * cellW;
         float startX = (W - totalW) / 2f;
         float cy = H * 0.45f;
 
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < DeskWindows.APP_COUNT; i++) {
             float cx = startX + i * cellW + cellW / 2f;
             boolean pressed = activePtr != -1 && !moved && gType == G_OVERVIEW_ICON && gIndex == i;
             if (pressed) {
                 u.fillRound(c, cx - icon * 0.7f, cy - icon * 0.7f, cx + icon * 0.7f, cy + icon * 0.7f,
                         18f * d, 0x33FFFFFF);
             }
-            Icons.app(c, u, i, cx, cy, icon);
+            int app = i == DeskWindows.APP_COUNT - 1 ? DeskWindows.APP_BROWSER : i;
+            Icons.app(c, u, app, cx, cy, icon);
             u.setText(u.t, 12.5f * d, 0xFFFFFFFF, true);
             u.textC(c, DeskWindows.NAMES[i], cx, cy + icon * 0.62f + 18f * d, u.t);
         }

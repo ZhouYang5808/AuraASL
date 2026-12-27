@@ -6,6 +6,7 @@
 
     <queries>
         <package android:name="com.auraasl.core" />
+        <package android:name="com.AuraASL.browser" />
     </queries>
 
     <application

@@ -17,8 +17,37 @@ final class Icons {
             case DeskWindows.APP_EDITOR: editor(c, u, cx, cy, size); break;
             case DeskWindows.APP_SETTINGS: settings(c, u, cx, cy, size); break;
             case DeskWindows.APP_ABOUT: about(c, u, cx, cy, size); break;
+            case DeskWindows.APP_BROWSER: browser(c, u, cx, cy, size); break;
             default: break;
         }
+    }
+
+    /** 浏览器图标：蓝色圆球 + 白色经纬线（地球仪样式） */
+    static void browser(Canvas c, Ui u, float cx, float cy, float size) {
+        float r = size * 0.46f;
+        u.f.setStyle(Paint.Style.FILL);
+        u.f.setColor(0xFF2B6FD6);
+        c.drawCircle(cx, cy, r, u.f);
+        // 海洋高光
+        u.f.setColor(0x33FFFFFF);
+        c.drawCircle(cx - r * 0.28f, cy - r * 0.32f, r * 0.42f, u.f);
+        u.s.setStyle(Paint.Style.STROKE);
+        u.s.setStrokeWidth(Math.max(1.1f, size * 0.055f));
+        u.s.setColor(0xFFFFFFFF);
+        // 外圈（球面轮廓）
+        c.drawCircle(cx, cy, r * 0.94f, u.s);
+        // 经线：椭圆
+        float ew = r * 0.40f;
+        u.path.reset();
+        u.path.addOval(cx - ew, cy - r * 0.94f, cx + ew, cy + r * 0.94f, android.graphics.Path.Direction.CW);
+        c.drawPath(u.path, u.s);
+        // 纬线：上下两条弧线
+        u.path.reset();
+        u.path.addOval(cx - r * 0.92f, cy - r * 0.62f, cx + r * 0.92f, cy - r * 0.06f, android.graphics.Path.Direction.CW);
+        c.drawPath(u.path, u.s);
+        u.path.reset();
+        u.path.addOval(cx - r * 0.92f, cy + r * 0.06f, cx + r * 0.92f, cy + r * 0.62f, android.graphics.Path.Direction.CW);
+        c.drawPath(u.path, u.s);
     }
 
     static void folder(Canvas c, Ui u, float cx, float cy, float size) {

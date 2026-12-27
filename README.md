@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.34 · 桌面 1.5 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 / 终端 1.34 · 桌面 1.6 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,20 +15,20 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用），点按直接启动独立 AuraASL 浏览器，未安装时给出提示
 - **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效。1.41 起（浏览器 1.1）内置 **WebExtensions 兼容层**：安装 `.zip / .crx / .xpi` 扩展包，隔离世界注入内容脚本、隐藏后台 WebView 承载 background / service worker，`chrome.*`（`browser.*`）基础 API，并把扩展 `declarativeNetRequest` 规则接入本地代理与 HTTPS 改写
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.5，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs）：
+从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.6，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
 | `auraasl-core-1.34.apk` | AuraASL 核心（含显示服务与窗口协议） | `com.auraasl.core` |
 | `auraasl-shell-1.34.apk` | AuraASL 终端 | `com.auraasl.shell` |
-| `auraasl-desktop-1.5.apk` | AuraASL 桌面（图形化第六步，显示服务外部窗口 + 64 键完整分体键盘） | `com.AuraASL.desktop` |
+| `auraasl-desktop-1.6.apk` | AuraASL 桌面（图形化第七步，Dock / 概览接入浏览器 + 显示服务外部窗口 + 64 键完整分体键盘） | `com.AuraASL.desktop` |
 | `auraasl-browser-1.1.apk` | AuraASL 浏览器（1.41：本地代理 + WebView 响应改写 + 扩展兼容层） | `com.AuraASL.browser` |
 
 四个 APK 使用同一签名（核心与终端需同时安装，桌面 / 浏览器可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
@@ -36,7 +36,7 @@
 ```bash
 adb install -r auraasl-core-1.34.apk
 adb install -r auraasl-shell-1.34.apk
-adb install -r auraasl-desktop-1.5.apk   # 可选：图形桌面（与核心同签名）
+adb install -r auraasl-desktop-1.6.apk   # 可选：图形桌面（与核心同签名）
 adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器
 ```
 
@@ -47,7 +47,7 @@ adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
 
-### AuraASL 桌面 1.5（图形化第六步）
+### AuraASL 桌面 1.6（图形化第七步）
 
 打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口与文件窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用；文件浏览读写的也是核心里的真实 rootfs）：
 
@@ -56,7 +56,8 @@ adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器
 - **双指滚轮**：两根手指在屏幕上同时上下滑动 = 鼠标滚轮，滚动最上层窗口的内容（终端历史输出、文本编辑器、文件网格）；滚动条会随位置移动，新输出 / 输入自动回到底部跟随。
 - **右上角「键盘」按钮**：按下后左右两侧滑出两块**半透明分体键盘**（1.5 起共 64 键：左半 `Esc 1-5 -` / `Tab QWERT [` / `Ctrl ASDFG ]` / `Shift ZXCVB` + 反斜杠 / `Alt` + 反引号 + 空格；右半 `6-0 = Del` / `YUIOP;'` / `HJKL,./` / `NM ←↑↓→` / `Home End PgUp PgDn 退格 回车`），Shift 出大写与 `!@#$%^&*()_+{}|:"<>?~`（锁存时键帽直接显示上档符号），Alt / Ctrl 锁存管下一个键；左右手可同时按；按钮变橙色「收起」，再点一次收起回到触控桌面。键盘面板只占屏幕下方约 47% 高度，键帽缩小为约 44×28dp，不再遮挡大半屏幕。
 - **键盘展开时自动让位**：当前窗口会自动顶到键盘上方的可见条带里，收起后恢复原来位置和大小，边打字边能看到输出。
-- **内置应用**（左侧 Dock）：文件（核心 rootfs 真实目录）、终端（真实 PTY）、文本编辑器（可输入 / 保存文件）、设置、关于；点「活动」或 Dock 最下面的九宫格进入应用概览。
+- **内置应用**（左侧 Dock）：文件（核心 rootfs 真实目录）、终端（真实 PTY）、文本编辑器（可输入 / 保存文件）、设置、关于、**浏览器（1.6 新增，第 6 个图标）**；点「活动」或 Dock 最下面的九宫格进入应用概览（6 列应用网格）。
+- **浏览器入口（1.6）**：点 Dock 最下面的地球仪图标或概览里的「浏览器」，桌面用显式组件启动独立 APK「AuraASL 浏览器」（需先安装 `auraasl-browser-1.1.apk`，与桌面同签名）；浏览器全屏运行，按返回键回到桌面。已安装时 Dock 浏览器图标带橙色运行点；未安装时轻提示「未安装 AuraASL 浏览器，请先安装 auraasl-browser-1.1.apk」。
 - **终端直连核心 PTY（1.1）**：每个终端窗口绑定核心后开一个独立 bash 会话（与「AuraASL 终端」同一协议），直接显示真实 Ubuntu 输出：**256 色 / 粗体 / 下划线 / 反显、备用屏（vim / htop / apt）、UTF-8、3000 行回滚**；分体键盘的字符、回车、退格、Tab、Del、方向键、Esc、Ctrl+字母（Ctrl+C / Ctrl+L / Ctrl+D…）全部发给 PTY；键盘展开窗口变矮时自动 `TIOCSWINSZ` 同步列行数，排版不乱。
 - **终端回滚与提示**：双指上下滑按行翻阅历史输出，打字自动回到底部；关闭窗口 / 退出桌面会结束会话；未安装核心或 rootfs 未就绪时终端窗口内直接显示原因。
 - **终端长按选择文本（1.2）**：在终端内容区长按约 0.42 秒（轻震）选中按点所在的词（点在空白选中单格），不松手拖动可跨行扩展 / 反向选择；松手保留橙色高亮选区并浮出「复制 / 全选 / 取消」操作条：复制写入系统剪贴板并提示「已复制 N 个字符」，全选整段（含回滚历史），取消 / 点别处 / 返回键清除选区。选区按文档行列锚定，滚轮回滚、新输出刷新与键盘改变行数都不会跑偏。
@@ -269,7 +270,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 / 终端 **1.34**、桌面 **1.5**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 / 终端 **1.34**、桌面 **1.6**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -305,10 +306,10 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-desktop/                               AuraASL 桌面 APK（1.5：1.39 补全 64 键分体键盘）
+desktop/                               AuraASL 桌面 APK（1.6：1.42 Dock / 概览接入浏览器）
   src/main/java/com/AuraASL/desktop/
     DesktopActivity.java               横屏全屏沉浸入口 + 返回键逐层退出 + 退出时关闭会话
-    DesktopView.java                   桌面总装：顶栏 / Dock / 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动
+    DesktopView.java                   桌面总装：顶栏 / Dock（6 应用，含浏览器启动）/ 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动
     DeskWindows.java                   窗口管理与内置应用（真实文件浏览 / 真实终端 / 文本编辑器并保存 / 设置 / 关于）+ 终端文本选择与复制浮条
     GuestFileService.java              文件数据接口（列目录 / 读文本 / 写文本，核心与预览桩共用）
     GuestFileProto.java                核心文件行协议解析（纯 Java，可单测）
@@ -325,7 +326,7 @@ desktop/                               AuraASL 桌面 APK（1.5：1.39 补全 64
     SplitKeyboard.java                 半透明分体键盘：双指同按、Shift/Ctrl 锁存、滑入滑出动画
     KeyboardLayout.java                键盘几何与命中（纯 Java，可单测）
     TextBuffer.java                    编辑器文本缓冲（纯 Java，可单测）
-    Wallpaper.java / Icons.java / Ui.java  壁纸渲染、手绘图标、绘制基础
+    Wallpaper.java / Icons.java / Ui.java  壁纸渲染、手绘图标（含浏览器地球仪）、绘制基础
   src/main/aidl/com/auraasl/core/      IAuraCore / IPrepareCallback / SessionHandle / IAuraDisplay / IAuraInputCallback（与核心一致）
   src/main/cpp/pty.c                   桌面专用的 TIOCSWINSZ JNI（libauraasldesktop.so）
   src/test/java/.../DesktopCoreTest.java  桌面纯逻辑单测

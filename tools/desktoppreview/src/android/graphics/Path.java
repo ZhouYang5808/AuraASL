@@ -13,6 +13,10 @@ public class Path {
     public void quadTo(float x1, float y1, float x2, float y2) { p.quadTo(x1, y1, x2, y2); }
     public void close() { p.closePath(); }
 
+    public void addOval(float l, float t, float r, float b, Direction d) {
+        p.append(new java.awt.geom.Ellipse2D.Float(l, t, r - l, b - t), false);
+    }
+
     public void addRoundRect(float l, float t, float r, float b, float rx, float ry, Direction d) {
         addRoundRect(l, t, r, b, new float[]{rx, ry, rx, ry, rx, ry, rx, ry}, d);
     }

@@ -2,13 +2,24 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.5**（包名 `com.AuraASL.desktop`，1.39 图形化第六步，versionCode 6）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.6**（包名 `com.AuraASL.desktop`，1.42 图形化 · 浏览器接入，versionCode 7）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.42 — 2026-12-27（图形化 · 浏览器接入：AuraASL 桌面 1.6 的 Dock / 概览可直接打开浏览器）
+
+**把 1.41 的 AuraASL 浏览器接进桌面：Dock 新增第 6 个应用「浏览器」（手绘地球仪图标），点按即启动独立浏览器 APK，未安装时给出中文提示；概览页应用网格也扩为 6 个。**
+
+- **Dock / 概览入口**：`DeskWindows` 新增 `APP_BROWSER = 6` 与 `APP_COUNT = 6`，`NAMES` 追加「浏览器」；`DesktopView` 把 Dock 应用数从 5 增到 6（网格按钮下标顺延），Dock 高度随 `dockPitch` 自适应仍在顶栏与屏幕底部之间；概览页应用网格由 5 列改为 6 列自动居中（`overviewIconAt` 命中同步），点击浏览器图标与点击 Dock 图标走同一入口。
+- **启动与安装检测**：`DesktopView.launchBrowser()` 用显式组件 `com.AuraASL.browser / com.AuraASL.browser.BrowserActivity`（`ACTION_MAIN` + `CATEGORY_LAUNCHER` + `FLAG_ACTIVITY_NEW_TASK`）启动浏览器，按返回键回到桌面；每秒 `refreshBrowserInstalled()` 用 `PackageManager.resolveActivity` 检测是否安装——已安装时 Dock 浏览器图标显示橙色运行点，未安装时点按提示「未安装 AuraASL 浏览器，请先安装 auraasl-browser-1.1.apk」。`AndroidManifest.xml` 的 `<queries>` 增加 `com.AuraASL.browser`（Android 11+ 包可见性）。
+- **图标**：`Icons.browser()` 用 Canvas 手绘蓝色地球仪（圆形海洋 + 高光 + 白色球面轮廓 / 经线椭圆 / 上下纬线弧），不引入位图资源，任意尺寸清晰。
+- **版本与产物**：桌面升到 **1.6**（versionCode 7，`com.AuraASL.desktop`），`dist/auraasl-desktop-1.6.apk` 约 82 KB，同签名 `9a3c4075…07252c` 可覆盖安装 1.5；核心 / 终端 / 浏览器版本不变（无需重装）。`dist/desktop-preview/` 29 张预览图重新生成（Dock 多了浏览器图标、概览为 6 列）。
+- **测试**：`DesktopCoreTest` 通过；`tools/desktoppreview` 预览桩补充 `Intent / Context.startActivity / PackageManager.resolveActivity / Path.addOval`，渲染 01 桌面与 08 概览确认 6 图标一列排布不越界、文字不重叠；`:desktop:assembleRelease` 构建通过。
+- **当前边界**：本步是「桌面入口 + 拉起独立浏览器」，浏览器仍以独立 Activity 全屏运行（有自己的地址栏与系统输入法），不是画在桌面 Canvas 里的窗口；后续若要做成桌面内窗口，需要把 WebView 作为真实 View 叠在桌面窗口区域并接管分体键盘输入。
 
 ## 1.41 — 2026-12-27（浏览器 · 第二步：AuraASL 浏览器 1.1 扩展兼容层，支持安装 Chrome / Firefox 扩展包）
 
