@@ -19,4 +19,5 @@ rootProject.name = "AuraASL"
 include(":core")
 include(":shell")
 include(":desktop")
+include(":browserlib")
 include(":browser")

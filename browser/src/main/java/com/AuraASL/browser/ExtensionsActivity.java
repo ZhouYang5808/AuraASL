@@ -38,7 +38,7 @@ public class ExtensionsActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        runtime = BrowserApp.get().getExtensions();
+        runtime = BrowserApp.core().getExtensions();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

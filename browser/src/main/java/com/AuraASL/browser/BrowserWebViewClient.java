@@ -39,11 +39,13 @@ public class BrowserWebViewClient extends WebViewClient {
 
     private static final int MAX_INTERCEPT_BODY = 4 * 1024 * 1024;
     private final Context appContext;
+    private final BrowserCore core;
     private final PageCallback callback;
     private volatile String defaultUserAgent;
 
-    public BrowserWebViewClient(Context ctx, PageCallback callback) {
+    public BrowserWebViewClient(Context ctx, BrowserCore core, PageCallback callback) {
         this.appContext = ctx.getApplicationContext();
+        this.core = core;
         this.callback = callback;
     }
 
@@ -86,7 +88,7 @@ public class BrowserWebViewClient extends WebViewClient {
             if (method == null) return null;
             String upper = method.toUpperCase(Locale.ROOT);
             String url = request.getUrl().toString();
-            ExtensionRuntime extRuntime = BrowserApp.get().getExtensions();
+            ExtensionRuntime extRuntime = core == null ? null : core.getExtensions();
             boolean https = url.startsWith("https://");
 
             // 扩展虚拟资源域名（扩展页面、图标等）不走网络
@@ -96,7 +98,7 @@ public class BrowserWebViewClient extends WebViewClient {
             }
             if (!https) return null; // 明文 HTTP 全部由本地代理改写（含扩展 DNR）
 
-            RuleEngine.Plan plan = BrowserApp.get().getEngine().match(url);
+            RuleEngine.Plan plan = core == null ? null : core.getEngine().match(url);
             ExtensionNetwork.Combined ext = null;
             if (extRuntime != null) {
                 String type = request.isForMainFrame() ? "main_frame"

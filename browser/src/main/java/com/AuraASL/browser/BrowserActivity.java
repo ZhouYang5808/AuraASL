@@ -157,13 +157,13 @@ public class BrowserActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setSafeBrowsingEnabled(true);
-        webView.setWebViewClient(new BrowserWebViewClient(this, new BrowserWebViewClient.PageCallback() {
+        webView.setWebViewClient(new BrowserWebViewClient(this, BrowserApp.core(), new BrowserWebViewClient.PageCallback() {
             @Override
             public void onPageStarted(String url) {
                 if (url != null && !url.startsWith("about:")) {
                     showingHome = false;
                     address.setText(url);
-                    ExtensionRuntime rt = BrowserApp.get().getExtensions();
+                    ExtensionRuntime rt = BrowserApp.core().getExtensions();
                     if (rt != null) rt.setActiveTab(url, null);
                 }
                 progress.setVisibility(View.VISIBLE);
@@ -175,7 +175,7 @@ public class BrowserActivity extends Activity {
                 if (url != null && !url.startsWith("about:")) {
                     showingHome = false;
                     address.setText(url);
-                    ExtensionRuntime rt = BrowserApp.get().getExtensions();
+                    ExtensionRuntime rt = BrowserApp.core().getExtensions();
                     if (rt != null && webView != null) rt.setActiveTab(url, webView.getTitle());
                 }
                 progress.setVisibility(View.GONE);
@@ -193,7 +193,7 @@ public class BrowserActivity extends Activity {
 
         attachExtensions();
         setupBackgroundHost(root);
-        ExtensionRuntime runtime = BrowserApp.get().getExtensions();
+        ExtensionRuntime runtime = BrowserApp.core().getExtensions();
         if (runtime != null) {
             runtime.setTabHost(url -> runOnUiThread(() -> {
                 if (isFinishing() || webView == null) return;
@@ -203,7 +203,7 @@ public class BrowserActivity extends Activity {
             }));
         }
 
-        BrowserApp.get().whenProxyReady(() -> {
+        BrowserApp.core().whenProxyReady(() -> {
             if (isFinishing()) return;
             if (!initialLoaded) {
                 initialLoaded = true;
@@ -219,7 +219,7 @@ public class BrowserActivity extends Activity {
 
     /** 把扩展隔离世界桥挂到主 WebView（每次扩展配置变化后需重新挂）。 */
     private void attachExtensions() {
-        ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        ExtensionRuntime rt = BrowserApp.core().getExtensions();
         if (rt == null || webView == null) return;
         ExtensionBridge.attach(webView, rt, false);
         attachedExtensionVersion = rt.version();
@@ -227,7 +227,7 @@ public class BrowserActivity extends Activity {
 
     /** 隐藏后台 WebView：承载所有扩展的 background service worker / 后台脚本与消息通道。 */
     private void setupBackgroundHost(LinearLayout root) {
-        final ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        final ExtensionRuntime rt = BrowserApp.core().getExtensions();
         if (rt == null) return;
         WebView bg = new WebView(this);
         WebSettings bs = bg.getSettings();
@@ -264,7 +264,7 @@ public class BrowserActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        ExtensionRuntime rt = BrowserApp.core().getExtensions();
         if (rt == null || webView == null) return;
         if (attachedExtensionVersion != -1 && rt.version() != attachedExtensionVersion) {
             ExtensionBridge.attach(webView, rt, false);
@@ -331,7 +331,7 @@ public class BrowserActivity extends Activity {
         setIntent(intent);
         String url = intent != null ? intent.getDataString() : null;
         if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-            BrowserApp.get().whenProxyReady(() -> {
+            BrowserApp.core().whenProxyReady(() -> {
                 if (!isFinishing() && webView != null) webView.loadUrl(url);
             });
         }
@@ -348,7 +348,7 @@ public class BrowserActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        ExtensionRuntime rt = BrowserApp.core().getExtensions();
         if (rt != null) rt.setTabHost(null);
         if (webView != null) {
             webView.setWebViewClient(null);

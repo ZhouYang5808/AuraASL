@@ -1,9 +1,11 @@
 package com.AuraASL.desktop;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 
 /**
  * AuraASL 桌面入口：横屏、全屏沉浸（隐藏状态栏与导航栏，划入会临时出现并自动隐藏）。
@@ -13,6 +15,7 @@ public class DesktopActivity extends Activity {
     private DesktopView view;
     private DesktopDisplay display;
     private CoreDisplayService displayService;
+    private EmbeddedBrowserController browser;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -21,7 +24,13 @@ public class DesktopActivity extends Activity {
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         view = new DesktopView(this, new CoreTerminalBackend.Factory(getApplicationContext()),
                 new CoreFileService.Factory(getApplicationContext()));
-        setContentView(view);
+        // 根容器：底层是 Canvas 自绘桌面，上层按需叠加内嵌 Chrome 风格浏览器窗口（真实 WebView）
+        FrameLayout root = new FrameLayout(this);
+        root.addView(view, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        browser = new EmbeddedBrowserController(this, root, view);
+        view.setBrowser(browser);
         // 显示服务：把桌面的 IAuraDisplay 注册给核心，rootfs 里的客户程序即可让桌面开窗（1.4）
         display = new DesktopDisplay(view);
         displayService = new CoreDisplayService(getApplicationContext(), display);
@@ -56,7 +65,14 @@ public class DesktopActivity extends Activity {
     protected void onDestroy() {
         if (displayService != null) displayService.stop();
         if (view != null) view.shutdown();
+        if (browser != null) browser.destroy();
         super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (browser != null) browser.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override

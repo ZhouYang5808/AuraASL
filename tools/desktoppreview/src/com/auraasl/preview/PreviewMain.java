@@ -180,7 +180,7 @@ public final class PreviewMain {
         render(v, W, H, new File(dir, "08-overview.png"));
 
         // 概览里点文本编辑器
-        float cellW = Math.min(112f * d, (W - 64f * d) / 5f);
+        float cellW = Math.min(112f * d, (W - 64f * d) / 6f);
         float startX = (W - 5 * cellW) / 2f;
         float cy = H * 0.45f;
         tap(v, startX + 2 * cellW + cellW / 2f, cy);
@@ -395,7 +395,58 @@ public final class PreviewMain {
         render(v10, W, H, new File(dir, "29-external-closed.png"));
         System.out.println("external text close -> " + events10);
 
+        // ---------- 1.7 桌面内嵌浏览器（Chrome 风格窗口，真实 WebView 由 BrowserWindow 提供） ----------
+        setupGeometry(3f, 2400, 1080);
+        DesktopView b1 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
+        b1.shimResize(W, H);
+        renderBrowser(b1, 0, new File(dir, "30-browser-start.png"));
+        renderBrowser(b1, 1, new File(dir, "31-browser-example.png"));
+        renderBrowser(b1, 2, new File(dir, "32-browser-extensions.png"));
+        renderBrowser(b1, 3, new File(dir, "33-browser-rules.png"));
+        renderBrowser(b1, 4, new File(dir, "34-browser-address.png"));
+
+        // 键盘展开：窗口压缩到分体键盘上方（紧凑顶栏，标签栏 + 工具栏缩小）
+        DesktopView b2 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
+        b2.shimResize(W, H);
+        tap(b2, btnCx, btnCy);
+        KeyboardLayout kl2 = KeyboardLayout.build();
+        kl2.compute(W, H, topBarH, d);
+        renderBrowserKeyboard(b2, kl2.panelY(), new File(dir, "35-browser-keyboard.png"));
+
         System.out.println("preview done");
+    }
+
+    static void renderBrowser(DesktopView v, int variant, File out) throws Exception {
+        Bitmap bm = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bm);
+        v.shimDraw(c);
+        v.shimDraw(c);
+        float left = (10f + 56f + 8f) * d;
+        float availW = W - left - 8f * d;
+        float top = topBarH + 4f * d;
+        float availH = H - top - 8f * d;
+        float ww = Math.min(availW, Math.max(320f * d, Math.min(740f * d, availW - 24f * d)));
+        float wh = Math.min(availH, Math.max(190f * d, availH - 6f * d));
+        float wx = left + (availW - ww) / 2f;
+        float wy = top + Math.max(0, (availH - wh) / 2f);
+        com.AuraASL.desktop.BrowserPreview.draw(c, wx, wy, ww, wh, d, variant);
+        ImageIO.write(bm.img, "png", out);
+        System.out.println("wrote " + out);
+    }
+
+    static void renderBrowserKeyboard(DesktopView v, float panelTop, File out) throws Exception {
+        Bitmap bm = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bm);
+        v.shimDraw(c);
+        v.shimDraw(c);
+        float left = (10f + 56f + 8f) * d;
+        float wx = left;
+        float wy = topBarH + 4f * d;
+        float ww = W - left - 8f * d;
+        float wh = Math.max(70f * d, panelTop - 4f * d - wy);
+        com.AuraASL.desktop.BrowserPreview.draw(c, wx, wy, ww, wh, d, 1);
+        ImageIO.write(bm.img, "png", out);
+        System.out.println("wrote " + out);
     }
 
     /** 与 DeskWindows.createClientWindow(PIXELS) 相同几何：{x, y, w, h} */

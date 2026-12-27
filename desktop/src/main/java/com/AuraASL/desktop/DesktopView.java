@@ -49,9 +49,6 @@ public final class DesktopView extends View {
     private static final int DOCK_APPS = 6;      // 前 6 个是应用（最后一个是浏览器）
     private static final int DOCK_COUNT = 7;     // 最后一个是「显示应用程序」
 
-    private static final String BROWSER_PKG = "com.AuraASL.browser";
-    private static final String BROWSER_CLS = "com.AuraASL.browser.BrowserActivity";
-
     private final float d;
     private final Ui ui;
     private final SplitKeyboard kb;
@@ -119,7 +116,7 @@ public final class DesktopView extends View {
     private int batteryPct = 100;
     private String clockText = "";
     private boolean attached;
-    private boolean browserInstalled;
+    private DesktopBrowser browser;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final DateTimeFormatter clockFmt = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.CHINA);
@@ -129,7 +126,6 @@ public final class DesktopView extends View {
             if (!attached) return;
             updateClock();
             readBattery();
-            refreshBrowserInstalled();
             invalidate();
             handler.postDelayed(this, 1000);
         }
@@ -146,6 +142,11 @@ public final class DesktopView extends View {
 
         kb = new SplitKeyboard(ui, new SplitKeyboard.Sink() {
             @Override public void onChar(char c, boolean ctrl, boolean alt) {
+                if (browser != null && browser.isVisible()) {
+                    browser.handleChar(c, ctrl, alt);
+                    invalidate();
+                    return;
+                }
                 if (ctrl) handleCtrl(c);
                 else if (alt) wins.altChar(c);
                 else wins.typeChar(c);
@@ -153,6 +154,10 @@ public final class DesktopView extends View {
             }
 
             @Override public void onFunction(int action) {
+                if (browser != null && browser.isVisible() && browser.handleFunction(action)) {
+                    invalidate();
+                    return;
+                }
                 handleFunction(action);
                 invalidate();
             }
@@ -203,6 +208,7 @@ public final class DesktopView extends View {
         kb.compute(w, h, topBarH);
         wins.resize(w, h, topBarH);
         computeChrome();
+        if (browser != null) browser.onDesktopResized(W, H, topBarH, dockX + dockW);
         if (!iconPosInit) {
             for (int i = 0; i < 2; i++) {
                 iconX[i] = deskIconX;
@@ -282,7 +288,6 @@ public final class DesktopView extends View {
         attached = true;
         updateClock();
         readBattery();
-        refreshBrowserInstalled();
         handler.post(tick);
     }
 
@@ -657,6 +662,12 @@ public final class DesktopView extends View {
             gType = G_DESK_ICON;
             gIndex = ki;
         }
+        // 点到被浏览器窗口压在下面的画布窗口 / 桌面图标：先把内嵌浏览器最小化到后台
+        if (browser != null && browser.isVisible()
+                && (gType == G_WIN_HEADER || gType == G_WIN_CONTENT || gType == G_WIN_CLOSE
+                || gType == G_DESK_ICON)) {
+            browser.hide();
+        }
     }
 
     private void continueGesture(float dx, float dy) {
@@ -675,10 +686,11 @@ public final class DesktopView extends View {
                 break;
             case G_ACTIVITIES:
                 overviewOpen = !overviewOpen;
+                if (overviewOpen && browser != null) browser.hide();
                 break;
             case G_DOCK:
                 if (gIndex >= 0 && gIndex < DOCK_APPS) {
-                    if (gIndex == DOCK_APPS - 1) launchBrowser();
+                    if (gIndex == DOCK_APPS - 1) launch(DeskWindows.APP_BROWSER);
                     else launch(gIndex);
                 } else if (gIndex == DOCK_APPS) overviewOpen = !overviewOpen;
                 break;
@@ -696,7 +708,7 @@ public final class DesktopView extends View {
                 else showHint("回收站是空的");
                 break;
             case G_OVERVIEW_ICON:
-                if (gIndex == DeskWindows.APP_COUNT - 1) launchBrowser();
+                if (gIndex == DeskWindows.APP_COUNT - 1) launch(DeskWindows.APP_BROWSER);
                 else if (gIndex >= 0) launch(gIndex);
                 break;
             case G_OVERVIEW_BG:
@@ -714,39 +726,41 @@ public final class DesktopView extends View {
         kb.toggle();
         if (kb.isOpen()) wins.fitAboveKeyboard();
         else wins.restoreFitted();
+        if (browser != null) browser.fitAboveKeyboard(kb.isOpen());
         invalidate();
+    }
+
+    /** 接入桌面内嵌浏览器（由 DesktopActivity 注入 EmbeddedBrowserController）。 */
+    void setBrowser(DesktopBrowser browser) {
+        this.browser = browser;
     }
 
     private void launch(int app) {
         overviewOpen = false;
+        if (app == DeskWindows.APP_BROWSER) {
+            openBrowser();
+            return;
+        }
+        if (browser != null) browser.hide();
         wins.open(app);
         invalidate();
     }
 
-    /** 浏览器是独立 APK（com.AuraASL.browser），桌面只负责从 Dock / 概览启动它；未安装时给出提示。 */
-    private void refreshBrowserInstalled() {
-        try {
-            Intent i = new Intent(Intent.ACTION_MAIN);
-            i.setClassName(BROWSER_PKG, BROWSER_CLS);
-            browserInstalled = getContext().getPackageManager().resolveActivity(i, 0) != null;
-        } catch (Throwable t) {
-            browserInstalled = false;
-        }
+    private void openBrowser() {
+        overviewOpen = false;
+        if (browser != null) browser.open();
+        else showHint("内嵌浏览器未初始化");
+        invalidate();
     }
 
-    private void launchBrowser() {
-        overviewOpen = false;
-        Intent i = new Intent(Intent.ACTION_MAIN);
-        i.setClassName(BROWSER_PKG, BROWSER_CLS);
-        i.addCategory(Intent.CATEGORY_LAUNCHER);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            getContext().startActivity(i);
-        } catch (Throwable t) {
-            showHint("未安装 AuraASL 浏览器，请先安装 auraasl-browser-1.1.apk");
-            refreshBrowserInstalled();
-        }
-        invalidate();
+    // 供内嵌浏览器控制器读取桌面几何 / 键盘状态
+    float topBarHeightPx() { return topBarH; }
+    float dockRightPx() { return dockX + dockW; }
+    boolean keyboardOpen() { return kb.isOpen(); }
+    float keyboardTopPx() { return kb.panelTop(); }
+
+    void ensureKeyboard(boolean open) {
+        if (kb.isOpen() != open) toggleKeyboard();
     }
 
     void showHint(String text) {
@@ -757,6 +771,7 @@ public final class DesktopView extends View {
 
     /** 退出桌面时调用：关掉所有终端会话，释放核心 PTY / 文件服务绑定 */
     void shutdown() {
+        if (browser != null) browser.destroy();
         wins.shutdown();
         fileService.shutdown();
     }
@@ -768,6 +783,7 @@ public final class DesktopView extends View {
                                final int height, final int kind, final ExternalInput sink) {
         final int id = wins.allocClientId();
         boolean ok = post(() -> {
+            if (browser != null && browser.isVisible()) browser.hide();
             wins.createClientWindow(id, client, title, width, height, kind, sink);
             invalidate();
         });
@@ -825,6 +841,16 @@ public final class DesktopView extends View {
         if (kb.isOpen()) {
             kb.setOpen(false);
             wins.restoreFitted();
+            if (browser != null) browser.fitAboveKeyboard(false);
+            invalidate();
+            return true;
+        }
+        if (browser != null && browser.isVisible()) {
+            if (browser.handleBack()) {
+                invalidate();
+                return true;
+            }
+            browser.hide();
             invalidate();
             return true;
         }
@@ -930,7 +956,9 @@ public final class DesktopView extends View {
             if (i < DOCK_APPS) {
                 int app = i == DOCK_APPS - 1 ? DeskWindows.APP_BROWSER : i;
                 Icons.app(c, u, app, cx, cy, isz);
-                boolean running = app == DeskWindows.APP_BROWSER ? browserInstalled : wins.hasApp(app);
+                boolean running = app == DeskWindows.APP_BROWSER
+                        ? (browser != null && browser.isRunning())
+                        : wins.hasApp(app);
                 if (running) {
                     u.f.setStyle(Paint.Style.FILL);
                     u.f.setColor(Ui.ORANGE);

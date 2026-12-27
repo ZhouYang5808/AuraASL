@@ -202,7 +202,9 @@ if command -v javac >/dev/null 2>&1; then
         "$DMAIN/GuestFileService.java" "$DMAIN/GuestFileProto.java" \
         "$DMAIN/Ui.java" "$DMAIN/Icons.java" "$DMAIN/Wallpaper.java" \
         "$DMAIN/SplitKeyboard.java" "$DMAIN/DeskWindows.java" "$DMAIN/DesktopView.java" \
-        "$DMAIN/ExternalInput.java"
+        "$DMAIN/ExternalInput.java" "$DMAIN/DesktopBrowser.java" "$DMAIN/BrowserChromeLayout.java" \
+        "$DMAIN/BrowserChromeRenderer.java" "$DMAIN/BrowserUrl.java" \
+        "$DSRC/com/AuraASL/desktop/BrowserPreview.java"
   java -Djava.awt.headless=true -cp /tmp/auraasl_deskprev/classes \
         com.auraasl.preview.PreviewMain /tmp/auraasl_deskprev/out | tail -n 1
 fi

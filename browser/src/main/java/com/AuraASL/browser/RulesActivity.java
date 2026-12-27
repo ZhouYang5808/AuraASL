@@ -103,7 +103,7 @@ public class RulesActivity extends Activity {
     }
 
     private void refreshStatus() {
-        BrowserApp app = BrowserApp.get();
+        BrowserCore app = BrowserApp.core();
         status.setText(app == null ? "" : app.statusText());
     }
 
@@ -111,7 +111,7 @@ public class RulesActivity extends Activity {
         String text = editor.getText().toString();
         try {
             store.saveText(text);
-            BrowserApp app = BrowserApp.get();
+            BrowserCore app = BrowserApp.core();
             if (app != null) app.reloadRules(text);
             Toast.makeText(this, "已保存，规则立即生效", Toast.LENGTH_SHORT).show();
         } catch (IllegalArgumentException e) {
@@ -124,7 +124,7 @@ public class RulesActivity extends Activity {
         String def = RuleStore.defaultText(this);
         store.resetDefault();
         editor.setText(def);
-        BrowserApp app = BrowserApp.get();
+        BrowserCore app = BrowserApp.core();
         if (app != null) app.reloadRules(def);
         Toast.makeText(this, "已恢复默认规则", Toast.LENGTH_SHORT).show();
         refreshStatus();

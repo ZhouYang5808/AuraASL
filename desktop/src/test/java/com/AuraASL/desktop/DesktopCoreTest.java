@@ -304,7 +304,83 @@ public final class DesktopCoreTest {
         GuestFileProto.WriteResult wrE = GuestFileProto.parseWrite("ERR\t磁盘已满");
         check(!wrE.ok && wrE.error != null && wrE.error.contains("磁盘"), "保存错误透传: " + wrE.error);
 
-        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议）");
+        // 内嵌浏览器：地址归一化
+        check("https://example.com".equals(BrowserUrl.normalize("example.com")), "URL 自动补 https");
+        check("http://example.com/a".equals(BrowserUrl.normalize(" http://example.com/a ")), "URL 保留 http");
+        check("https://cn.bing.com/search?q=hello%20world".equals(BrowserUrl.normalize("hello world")),
+                "空格当搜索: " + BrowserUrl.normalize("hello world"));
+        check("https://cn.bing.com/search?q=auraasl".equals(BrowserUrl.normalize("auraasl")),
+                "无点号当搜索: " + BrowserUrl.normalize("auraasl"));
+        check("https://aura.internal/rules".equals(BrowserUrl.normalize("https://aura.internal/rules")),
+                "内置页 URL 保留");
+        check(BrowserUrl.normalize("   ") == null, "空地址返回 null");
+        check(BrowserUrl.normalize("a+b&c").contains("a%2Bb%26c"), "搜索参数转义: " + BrowserUrl.normalize("a+b&c"));
+
+        // 内嵌浏览器：Chrome 顶栏几何（标签栏 / 工具栏 / 菜单）
+        float[] widthsDp = {360f, 420f, 700f, 1000f};
+        int[] tabCounts = {1, 2, 4, 6};
+        for (float wdp : widthsDp) {
+            for (int tc : tabCounts) {
+                for (int compact = 0; compact <= 1; compact++) {
+                    BrowserChromeLayout layout = new BrowserChromeLayout();
+                    float d = 3f;
+                    float w = wdp * d;
+                    layout.compute(w, d, tc, compact == 1, true);
+                    String tag = "顶栏 " + wdp + "dp/" + tc + "标签" + (compact == 1 ? "/紧凑" : "");
+                    check(layout.totalH > 0 && layout.totalH < 80f * d, tag + ": 总高合理 " + layout.totalH);
+                    check(layout.tabStripH > 0 && layout.toolbarH > 0, tag + ": 两行高>0");
+                    float stripH = layout.tabStripH;
+                    float toolbarTop = layout.tabStripH, toolbarBottom = layout.totalH;
+                    // 标签/新建/窗口按钮都在标签栏内且不重叠
+                    for (int i = 0; i < tc; i++) {
+                        BrowserChromeLayout.R r = layout.tabs[i];
+                        check(r.l >= 0 && r.r <= w && r.t >= 0 && r.b <= stripH + 0.01f, tag + ": 标签在栏内 " + i);
+                        check(r.r > r.l, tag + ": 标签宽>0 " + i);
+                        if (i > 0) check(r.l >= layout.tabs[i - 1].r - 0.01f, tag + ": 标签不重叠 " + i);
+                    }
+                    check(layout.addTab.l >= 0 && layout.addTab.r <= layout.minBtn.l + 0.01f,
+                            tag + ": 新建按钮在窗口按钮左侧");
+                    for (int i = 0; i < tc; i++) {
+                        check(layout.addTab.l >= layout.tabs[i].r - 0.01f, tag + ": 新建按钮不压标签 " + i);
+                    }
+                    check(layout.minBtn.r <= layout.maxBtn.l + 0.01f
+                            && layout.maxBtn.r <= layout.closeBtn.l + 0.01f
+                            && layout.closeBtn.r <= w + 0.01f, tag + ": 窗口三键不重叠且在窗口内");
+                    // 工具栏：前进后退刷新、地址栏、扩展、菜单
+                    check(layout.backBtn.r <= layout.fwdBtn.l + 0.01f
+                            && layout.fwdBtn.r <= layout.reloadBtn.l + 0.01f, tag + ": 导航三键不重叠");
+                    check(layout.address.l > layout.reloadBtn.r && layout.address.r < layout.extBtn.l,
+                            tag + ": 地址栏在导航键与右侧图标之间");
+                    check(layout.address.r > layout.address.l + 60f * d, tag + ": 地址栏宽度足够");
+                    check(layout.extBtn.r <= layout.menuBtn.l + 0.01f && layout.menuBtn.r <= w + 0.01f,
+                            tag + ": 扩展/菜单按钮在窗口内");
+                    check(layout.menuBtn.l >= layout.address.r, tag + ": 菜单按钮不压地址栏");
+                    for (int i = 0; i < BrowserChromeLayout.MENU_ITEMS.length; i++) {
+                        BrowserChromeLayout.R m = layout.menuItems[i];
+                        check(m.l >= 0 && m.r <= w && m.r > m.l, tag + ": 菜单项在窗口内 " + i);
+                        if (i > 0) check(m.t >= layout.menuItems[i - 1].b - 0.01f, tag + ": 菜单项不重叠 " + i);
+                    }
+                    // 命中测试
+                    if (tc > 0) {
+                        BrowserChromeLayout.R r0 = layout.tabs[0];
+                        check(layout.tabAt(r0.l + 2f * d, (r0.t + r0.b) / 2f) == 0, tag + ": 标签命中");
+                        check(layout.tabCloseAt(layout.tabClose[0].l + 1f, layout.tabClose[0].t + 1f) == 0,
+                                tag + ": 关闭按钮命中");
+                    }
+                    check(layout.menuAt(layout.menuItems[2].l + 4f, layout.menuItems[2].t + 4f) == 2,
+                            tag + ": 菜单命中");
+                    check(layout.address.has(layout.address.l + 2f, layout.address.t + 2f), tag + ": 地址栏命中");
+                }
+            }
+        }
+        // 紧凑模式总高明显更小（给键盘上方留出页面区）
+        BrowserChromeLayout normal = new BrowserChromeLayout();
+        normal.compute(700f * 3f, 3f, 2, false, false);
+        BrowserChromeLayout small = new BrowserChromeLayout();
+        small.compute(700f * 3f, 3f, 2, true, false);
+        check(small.totalH < normal.totalH - 8f * 3f, "紧凑顶栏更矮: " + small.totalH + " < " + normal.totalH);
+
+        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议 / 内嵌浏览器顶栏与地址）");
         else System.out.println("DesktopCoreTest FAILED: " + fails);
         if (fails > 0) System.exit(1);
     }
