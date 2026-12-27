@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.34 · 桌面 1.5 · 浏览器 1.0**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 / 终端 1.34 · 桌面 1.5 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -16,7 +16,7 @@
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
 - **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小
-- **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器 1.0」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效
+- **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效。1.41 起（浏览器 1.1）内置 **WebExtensions 兼容层**：安装 `.zip / .crx / .xpi` 扩展包，隔离世界注入内容脚本、隐藏后台 WebView 承载 background / service worker，`chrome.*`（`browser.*`）基础 API，并把扩展 `declarativeNetRequest` 规则接入本地代理与 HTTPS 改写
 
 ## 安装与使用
 
@@ -29,7 +29,7 @@
 | `auraasl-core-1.34.apk` | AuraASL 核心（含显示服务与窗口协议） | `com.auraasl.core` |
 | `auraasl-shell-1.34.apk` | AuraASL 终端 | `com.auraasl.shell` |
 | `auraasl-desktop-1.5.apk` | AuraASL 桌面（图形化第六步，显示服务外部窗口 + 64 键完整分体键盘） | `com.AuraASL.desktop` |
-| `auraasl-browser-1.0.apk` | AuraASL 浏览器（1.40：本地代理 + WebView 响应改写，规则可编辑） | `com.AuraASL.browser` |
+| `auraasl-browser-1.1.apk` | AuraASL 浏览器（1.41：本地代理 + WebView 响应改写 + 扩展兼容层） | `com.AuraASL.browser` |
 
 四个 APK 使用同一签名（核心与终端需同时安装，桌面 / 浏览器可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
@@ -37,7 +37,7 @@
 adb install -r auraasl-core-1.34.apk
 adb install -r auraasl-shell-1.34.apk
 adb install -r auraasl-desktop-1.5.apk   # 可选：图形桌面（与核心同签名）
-adb install -r auraasl-browser-1.0.apk   # 可选：独立浏览器
+adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器
 ```
 
 ### 三步开始
@@ -100,7 +100,33 @@ WebView
   多条规则可命中同一 URL，按出现顺序合并，后出现的同名头覆盖前面的；`replace` 依次执行。默认规则自带 httpbin 演示：给 `*://httpbin.org/*` 加 `X-Aura-Client: AuraASL-Browser`，并把 `/html` 正文里的 Herman Melville 替换为 AuraASL Browser；另有注释好的广告域名拦截、删除 CSP 模板。
 - **验证方法**：打开应用进入起始页点「httpbin.org/html（改写演示）」，页面标题文字应变为 `Hello AuraASL Browser`；在规则页能看到「本地代理已启动 127.0.0.1:端口」「代理覆盖：已生效」和 HTTP / CONNECT / 改写 / 拦截计数（访问 http 明文站点后 HTTP 计数会增加，HTTPS 站点 CONNECT 计数增加）。改一条规则保存后刷新页面即生效。
 - **默认安全**：不内置 CA、不信任用户 CA、不忽略 SSL 错误；HTTPS 重发走系统正常证书校验。HTTPS 的 POST 请求体、WebSocket / SSE / 视频流以及大响应（>4 MB 或代理缓冲 >8 MB）不改写、按原样透传。
-- **当前阶段边界**：这是独立浏览器 + 规则改写的最小闭环，**尚未接入 Chrome / Firefox 扩展加载与 `chrome.*` API 桥接**；本地 CA 的 MITM（改写 HTTPS POST / 任意响应体）留作后续用户显式开启的高级开关。
+- **1.0 阶段边界**：这是独立浏览器 + 规则改写的最小闭环；**扩展兼容层已在 1.1 接入（见下一节）**；本地 CA 的 MITM（改写 HTTPS POST / 任意响应体）留作后续用户显式开启的高级开关。
+
+### AuraASL 浏览器 1.1（浏览器第二步：扩展兼容层）
+
+浏览器 1.1 在 1.0 的「本地代理 + WebView 拦截」之上加入 **WebExtensions 兼容层**，可直接安装 Chrome / Firefox 风格扩展包并让内容脚本、后台与 DNR 网络规则运行起来：
+
+```
+扩展包 .zip / .crx / .xpi
+  └─ ExtensionPackage 解包校验 → ExtensionStore 安装到私有目录（extensions/<id>/）
+       ├─ content_scripts → 隔离世界（每扩展独立）document_start 起注入 ext_shim.js + 脚本
+       ├─ background / service_worker → 隐藏后台 WebView（aura-extension.invalid/_bg）承载
+       └─ declarativeNetRequest 静态规则 → ExtensionNetwork
+              └─ LocalProxy（明文 HTTP / CONNECT 主机拦截）与 BrowserWebViewClient（HTTPS GET/HEAD 重发）
+```
+
+- **安装与管理**：点浏览器右上角「扩展」→「选择扩展包」（`.zip / .crx / .xpi`，上限 32 MB）或「安装示例扩展」。安装前会列出名称、版本、权限和主机范围并要求确认；列表里可启用 / 停用、卸载。扩展配置变化后回到浏览器会提示「扩展配置已更新，刷新当前页后生效」。
+- **示例扩展验证**：安装示例扩展后访问 `https://example.com`，页面右下角应出现「AuraASL 示例扩展已注入 · 后台回复 pong」徽标；同一条 DNR 规则会给主文档加 `X-Aura-Sample: 1` 响应头（可在规则页 / 调试工具核对）。
+- **已支持的扩展能力**：
+
+  | 类别 | 支持内容 |
+  |---|---|
+  | manifest | MV2 / MV3：`permissions`、`host_permissions`、`content_scripts`（`matches / exclude_matches / js / css / run_at / all_frames`）、`background`（`scripts / page / service_worker`）、`action / browser_action / page_action`、`options_ui / options_page`、`declarative_net_request.rule_resources`、`web_accessible_resources`、`_locales` + `__MSG_key__` |
+  | `chrome.*` / `browser.*` | `runtime`（`id / getManifest / getURL / sendMessage / onMessage / onInstalled / onStartup / openOptionsPage / getPlatformInfo`）、`storage.local / sync / session`（`get / set / remove / clear / onChanged`）、`tabs`（`query / get / create / update`）、`action`（`setTitle / setBadgeText / setBadgeBackgroundColor / setIcon`）、`i18n`、`permissions.contains / request / remove`；不传回调返回 Promise，Firefox 风格与 Chrome 回调风格均可 |
+  | DNR | `block / allow / allowAllRequests / redirect`（`url / extensionPath / regexSubstitution`）/ `modifyHeaders`（`set / append / remove`）；条件 `urlFilter`（`*`、`|`、`||`、`^`）、`regexFilter`、`requestDomains / initiatorDomains / excluded*`、`domainType`、`resourceTypes / requestMethods / excluded*`、`priority` |
+  | 隔离与资源 | 内容脚本按扩展隔离在世界中注入，扩展代码访问不到原生桥对象；`web_accessible_resources` 与扩展页面经虚拟域名 `aura-extension.invalid/<扩展ID>/<路径>` 提供，仅对已启用扩展开放并校验路径 |
+
+- **当前不支持的扩展能力**：popup / options 页仅能作为普通页面打开，不提供浏览器扩展弹窗；`scripting.executeScript / insertCSS`、`tabs.sendMessage`、阻塞式 `webRequest`、动态权限申请、DNR 动态规则、`queryTransform / upgradeScheme / tabIds` 均未实现，调用时返回明确中文错误；MV3 service worker 用隐藏后台页承载，无独立生命周期与休眠唤醒。
 
 ### 手机共享文件夹
 
@@ -194,7 +220,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲（含打开文件 `setText`）、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界）、核心文件协议解析（转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果，纯 JVM）
 - `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层（含剪贴板桩）直接驱动真实的 `DesktopView`（终端用内存桩 `FakeTerminalBackend` 输出彩色内容，文件用内存桩 `FakeFileService` 模拟核心家目录 / 子目录 / 共享文件夹），逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out` 并打印复制的剪贴板文本与保存的文件路径，没有真机也能核对界面、长按选词 / 复制与文件浏览逻辑
 - `tools/guestfiles-test/`：宿主 JVM 直接跑核心 `GuestFiles`（主目录骨架 / 共享文件夹与 `/sdcard` 映射 / 越界符号链接拒绝 / 读截断 / 二进制 / 写文件）
-- `tools/browsertest/`：浏览器宿主单测 `BrowserHostTest`（规则解析 / 合并 / 校验错误、gzip 解码改写，真实回环 HTTP 服务 + `LocalProxy` 验证 GET / POST 请求与响应改写、gzip 响应解压替换并重算长度、状态码改写、删头、block 403、CONNECT 隧道透传与拦截；58 项断言）
+- `tools/browsertest/`：浏览器宿主单测 `BrowserHostTest`（规则解析 / 合并 / 校验错误、gzip 解码改写，真实回环 HTTP 服务 + `LocalProxy` 验证 GET / POST 请求与响应改写、gzip 响应解压替换并重算长度、状态码改写、删头、block 403、CONNECT 隧道透传与拦截；58 项断言）与 `ExtensionHostTest`（manifest MV2/MV3 解析与本地化、ZIP/CRX 解析与路径穿越 / 超限拒绝、扩展存储、DNR 条件与动作、示例扩展、`LocalProxy` 联合 DNR；187 项断言）
 - `tools/check_syscalls.py`：用 NDK 头文件核对翻译表，防止系统调用号冲突
 
 也可以直接用 Android Studio 打开仓库根目录（Gradle 8.9 + AGP 8.5.2）。
@@ -210,7 +236,8 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 | 共享目录为 FUSE | `noexec`、不支持符号链接/权限位语义；跨文件系统 `mv` 会退化为复制加删除 |
 | DNS | 当前直接使用 Android 上报的 DNS。部分移动网络下运营商 DNS 从应用内不可达，可手动修改 `/etc/resolv.conf`（如 `nameserver 223.5.5.5`、`nameserver 119.29.29.29`） |
 | 截屏/录屏 | 终端页允许截屏；旧版本受密码输入类型影响被系统当作安全键盘，现使用 `TYPE_NULL` 输入方式 |
-| 浏览器改写范围 | AuraASL 浏览器 1.0 仅内置规则改写，尚未接入浏览器扩展；HTTPS POST 请求体、WebSocket / SSE / 视频流不改写；默认不启用本地 CA 的 MITM；系统 WebView 不支持 `PROXY_OVERRIDE` 时明文 HTTP 代理自动降级直连 |
+| 浏览器改写范围 | AuraASL 浏览器 1.1 起支持 Chrome/Firefox 扩展包（兼容层子集）；HTTPS POST 请求体、WebSocket / SSE / 视频流不改写；默认不启用本地 CA 的 MITM；系统 WebView 不支持 `PROXY_OVERRIDE` 时明文 HTTP 代理自动降级直连 |
+| 浏览器扩展子集 | 扩展 popup / options 仅作页面打开，不是可交互弹窗；`scripting`、`tabs.sendMessage`、`webRequest` 阻塞式 API、动态权限申请未实现；MV3 service worker 以隐藏后台页承载，无独立生命周期；DNR 不支持动态规则与 `queryTransform / upgradeScheme / tabIds` |
 | 作业控制 | 最小实现：`Ctrl-Z`、`fg`、`bg`、`jobs` 与 `kill -STOP` 可用 |
 
 ## 排查问题
@@ -242,7 +269,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 / 终端 **1.34**、桌面 **1.5**、浏览器 **1.0**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 / 终端 **1.34**、桌面 **1.5**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -303,7 +330,7 @@ desktop/                               AuraASL 桌面 APK（1.5：1.39 补全 64
   src/main/cpp/pty.c                   桌面专用的 TIOCSWINSZ JNI（libauraasldesktop.so）
   src/test/java/.../DesktopCoreTest.java  桌面纯逻辑单测
 
-browser/                               AuraASL 浏览器 APK（1.0：1.40 本地代理 + WebView 响应改写）
+browser/                               AuraASL 浏览器 APK（1.1：1.41 本地代理 + WebView 响应改写 + 扩展兼容层）
   src/main/java/com/AuraASL/browser/
     BrowserApp.java                   进程入口：加载规则、启动本地代理、等待 ProxyController 生效
     BrowserActivity.java              地址栏 / 导航 / 刷新 / 规则入口 + WebView
@@ -313,6 +340,18 @@ browser/                               AuraASL 浏览器 APK（1.0：1.40 本地
     RuleEngine.java                   规则解析 / 通配匹配 / 头与正文替换合并（纯 Java，可单测）
     HttpRewrite.java                  字符集 / gzip / deflate 解压与正文替换（纯 Java，可单测）
     RuleStore.java                    规则文本的 SharedPreferences 存储与默认规则加载
+    MiniJson.java                     轻量 JSON 解析 / 序列化（纯 Java）
+    ExtensionManifest.java            manifest（MV2/MV3 子集）解析、主机 / 内容脚本匹配、__MSG__ 本地化
+    ExtensionPackage.java             ZIP / CRX / XPI 解包与路径 / 大小安全校验
+    ExtensionStore.java               扩展安装目录、启停、卸载、storage 持久化
+    ExtensionNetwork.java             DNR 静态规则解析 / 条件匹配 / 动作合并（modifyHeaders、redirect、block、allow）
+    ExtensionStorage.java             chrome.storage 数据操作与变更集（纯 Java）
+    ExtensionPolicy.java              扩展权限判断（存储 / 主机范围）
+    ExtensionBridge.java              隔离世界桥：每扩展注入 shim + runner，转发原生 API 与消息
+    ExtensionRuntime.java             扩展运行时：注入包组装、后台消息路由、chrome.* API 处理、标签 / 动作状态
+    ExtensionResourceHandler.java     虚拟域名 aura-extension.invalid 提供扩展页面与 web_accessible_resources
+    SampleExtension.java              内置 MV3 示例扩展（内容脚本 + service worker + DNR 规则）
+    ExtensionsActivity.java           扩展管理页：选择安装包 / 示例扩展、权限确认、启停、卸载
     RulesActivity.java                规则编辑页：代理状态、校验保存、恢复默认
   src/main/assets/default_rules.txt   默认规则与语法说明
   src/main/res/xml/network_security_config.xml  仅信任系统根 CA，允许明文 http

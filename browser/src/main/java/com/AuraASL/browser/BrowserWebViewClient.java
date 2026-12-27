@@ -85,28 +85,65 @@ public class BrowserWebViewClient extends WebViewClient {
             String method = request.getMethod();
             if (method == null) return null;
             String upper = method.toUpperCase(Locale.ROOT);
-            if (!upper.equals("GET") && !upper.equals("HEAD")) return null;
             String url = request.getUrl().toString();
-            if (!url.startsWith("https://")) return null; // 明文 HTTP 全部由本地代理改写
+            ExtensionRuntime extRuntime = BrowserApp.get().getExtensions();
+            boolean https = url.startsWith("https://");
+
+            // 扩展虚拟资源域名（扩展页面、图标等）不走网络
+            if (extRuntime != null) {
+                WebResourceResponse served = ExtensionResourceHandler.serve(extRuntime, request.getUrl(), upper);
+                if (served != null) return served;
+            }
+            if (!https) return null; // 明文 HTTP 全部由本地代理改写（含扩展 DNR）
+
             RuleEngine.Plan plan = BrowserApp.get().getEngine().match(url);
-            if (plan == null) return null;
-            if (plan.block) return blockedResponse();
-            if (!plan.needsFetch()) return null;
-            return fetchAndRewrite(url, upper, request.getRequestHeaders(), plan);
+            ExtensionNetwork.Combined ext = null;
+            if (extRuntime != null) {
+                String type = request.isForMainFrame() ? "main_frame"
+                        : ExtensionNetwork.guessResourceType(upper, url, request.getRequestHeaders(), false);
+                String initiator = request.isForMainFrame() ? null
+                        : ExtensionManifest.hostOf(extRuntime.activeUrl());
+                ext = extRuntime.check(url, type, upper, initiator, request.isForMainFrame());
+            }
+            if (ext != null && ext.blocked && !ext.allowed) {
+                return blockedResponse("已被扩展规则拦截");
+            }
+            if (ext != null && !ext.allowed && (ext.redirectUrl != null || ext.redirectPath != null)) {
+                String target = extRuntime == null ? null : extRuntime.resolveRedirectUrl(ext);
+                if (target != null) return redirectResponse(target);
+            }
+            if (plan != null && plan.block) return blockedResponse("已被 AuraASL 规则拦截");
+            if (!upper.equals("GET") && !upper.equals("HEAD")) return null;
+            boolean hasRuleFetch = plan != null && plan.needsFetch();
+            boolean hasExtHeaders = ext != null && !ext.allowed
+                    && (!ext.requestHeaders.isEmpty() || !ext.responseHeaders.isEmpty());
+            if (!hasRuleFetch && !hasExtHeaders) return null;
+            return fetchAndRewrite(url, upper, request.getRequestHeaders(), plan,
+                    hasExtHeaders ? ext : null);
         } catch (Throwable t) {
             return null;
         }
     }
 
-    private static WebResourceResponse blockedResponse() {
+    private static WebResourceResponse blockedResponse(String message) {
+        String safe = message == null ? "已被拦截" : message.replace("&", "&amp;").replace("<", "&lt;");
         byte[] html = ("<!doctype html><meta charset=\"utf-8\"><title>已拦截</title>"
                 + "<body style=\"background:#0f1319;color:#e6edf3;font-family:sans-serif;padding:40px\">"
-                + "<h2>已被 AuraASL 规则拦截</h2></body>").getBytes(StandardCharsets.UTF_8);
+                + "<h2>" + safe + "</h2></body>").getBytes(StandardCharsets.UTF_8);
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "text/html; charset=utf-8");
         headers.put("Cache-Control", "no-store");
         return new WebResourceResponse("text/html", "utf-8", 403, "Blocked",
                 headers, new ByteArrayInputStream(html));
+    }
+
+    private static WebResourceResponse redirectResponse(String location) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Location", location);
+        headers.put("Content-Type", "text/html; charset=utf-8");
+        headers.put("Cache-Control", "no-store");
+        return new WebResourceResponse("text/html", "utf-8", 302, "Found",
+                headers, new ByteArrayInputStream(new byte[0]));
     }
 
     private static boolean isForbiddenRequestHeader(String name) {
@@ -118,7 +155,8 @@ public class BrowserWebViewClient extends WebViewClient {
 
     private WebResourceResponse fetchAndRewrite(String url, String method,
                                                 Map<String, String> requestHeaders,
-                                                RuleEngine.Plan plan) {
+                                                RuleEngine.Plan plan,
+                                                ExtensionNetwork.Combined ext) {
         HttpURLConnection conn = null;
         try {
             URL u = new URL(url);
@@ -148,7 +186,8 @@ public class BrowserWebViewClient extends WebViewClient {
             } catch (Throwable ignored) {
             }
             if (cookie != null && !cookie.isEmpty()) req.put("Cookie", cookie);
-            RuleEngine.applyHeaderRules(req, plan.requestHeaders);
+            if (plan != null) RuleEngine.applyHeaderRules(req, plan.requestHeaders);
+            if (ext != null && !ext.allowed) ExtensionNetwork.applyRequestOps(req, ext.requestHeaders);
             for (Map.Entry<String, String> e : req.entrySet()) {
                 try {
                     conn.setRequestProperty(e.getKey(), e.getValue());
@@ -217,11 +256,11 @@ public class BrowserWebViewClient extends WebViewClient {
                 }
             }
             byte[] body = rawBody;
-            if (canDecode && !plan.replacements.isEmpty()) {
+            if (canDecode && plan != null && !plan.replacements.isEmpty()) {
                 body = HttpRewrite.rewriteText(body, ct, plan.replacements);
             }
 
-            int outCode = plan.status != 0 ? plan.status : code;
+            int outCode = plan != null && plan.status != 0 ? plan.status : code;
             TreeMap<String, String> outTree = RuleEngine.caseInsensitiveMap();
             for (Map.Entry<String, String> e : orig.entrySet()) {
                 String lower = e.getKey().toLowerCase(Locale.ROOT);
@@ -230,7 +269,10 @@ public class BrowserWebViewClient extends WebViewClient {
                 if (canDecode && lower.equals("content-encoding")) continue;
                 outTree.put(e.getKey(), e.getValue());
             }
-            RuleEngine.applyHeaderRules(outTree, plan.responseHeaders);
+            if (plan != null) RuleEngine.applyHeaderRules(outTree, plan.responseHeaders);
+            if (ext != null && !ext.allowed) {
+                ExtensionNetwork.applyResponseOpsToMap(outTree, ext.responseHeaders);
+            }
             Map<String, String> outHeaders = new LinkedHashMap<>();
             for (Map.Entry<String, String> e : outTree.entrySet()) outHeaders.put(e.getKey(), e.getValue());
 

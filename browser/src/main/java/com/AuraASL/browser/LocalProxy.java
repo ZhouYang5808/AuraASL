@@ -52,6 +52,7 @@ public final class LocalProxy implements Closeable {
 
     private volatile RuleEngine engine;
     private volatile Logger logger;
+    private volatile ExtensionPolicy extensionPolicy;
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
@@ -70,6 +71,22 @@ public final class LocalProxy implements Closeable {
 
     public void setLogger(Logger logger) {
         this.logger = logger;
+    }
+
+    public void setExtensionPolicy(ExtensionPolicy policy) {
+        this.extensionPolicy = policy;
+    }
+
+    private ExtensionNetwork.Combined evalExtension(String url, String type, String method,
+                                                     String initiator, boolean navigation) {
+        ExtensionPolicy p = extensionPolicy;
+        if (p == null) return null;
+        try {
+            return p.check(url, type, method, initiator, navigation);
+        } catch (Throwable t) {
+            log("extension policy error: " + t);
+            return null;
+        }
     }
 
     public synchronized int start() throws IOException {
@@ -180,6 +197,14 @@ public final class LocalProxy implements Closeable {
             sendError(clientOut, 403, "Blocked by AuraASL");
             return;
         }
+        ExtensionNetwork.Combined ext = evalExtension("https://" + host + "/", "main_frame",
+                "CONNECT", null, true);
+        if (ext != null && ext.blocked && !ext.allowed) {
+            blockedCount.incrementAndGet();
+            log("CONNECT blocked by extension " + host);
+            sendError(clientOut, 403, "Blocked by extension");
+            return;
+        }
         Socket upstream = new Socket();
         try {
             upstream.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
@@ -261,6 +286,31 @@ public final class LocalProxy implements Closeable {
         if (!headers.containsKey("Host")) headers.put("Host", uri.getRawAuthority());
         headers.put("Connection", "close");
         if (plan != null) RuleEngine.applyHeaderRules(headers, plan.requestHeaders);
+
+        // 扩展 DNR 规则（block / redirect / modifyHeaders）：先于请求体读取与上游连接
+        ExtensionNetwork.Combined ext = evalExtension(uri.toString(),
+                ExtensionNetwork.guessResourceType(method, uri.toString(), headers, false),
+                method, null, false);
+        if (ext != null && ext.blocked && !ext.allowed) {
+            blockedCount.incrementAndGet();
+            log("HTTP blocked by extension " + uri);
+            sendError(clientOut, 403, "Blocked by extension");
+            return;
+        }
+        String extRedirect = null;
+        if (ext != null && !ext.allowed) {
+            extRedirect = resolveExtensionRedirect(ext);
+        }
+        if (extRedirect != null) {
+            rewrittenCount.incrementAndGet();
+            log("HTTP redirected by extension " + uri + " -> " + extRedirect);
+            sendRedirect(clientOut, extRedirect);
+            return;
+        }
+        if (ext != null && !ext.requestHeaders.isEmpty()) {
+            ExtensionNetwork.applyRequestOps(headers, ext.requestHeaders);
+            rewrittenCount.incrementAndGet();
+        }
 
         byte[] body = readRequestBody(clientIn, headers);
         if (body == null) {
@@ -347,6 +397,9 @@ public final class LocalProxy implements Closeable {
                 }
                 outHeaders.add(new String[]{"Content-Length", String.valueOf(outBody.length)});
                 outHeaders = applyResponseRules(outHeaders, plan == null ? null : plan.responseHeaders);
+                if (ext != null && !ext.allowed) {
+                    ExtensionNetwork.applyResponseOps(outHeaders, ext.responseHeaders);
+                }
                 writeResponseHead(clientOut, outCode, outReason, outHeaders);
                 headerSent = true;
                 clientOut.write(outBody);
@@ -358,6 +411,9 @@ public final class LocalProxy implements Closeable {
                     outHeaders.add(h);
                 }
                 outHeaders = applyResponseRules(outHeaders, plan == null ? null : plan.responseHeaders);
+                if (ext != null && !ext.allowed) {
+                    ExtensionNetwork.applyResponseOps(outHeaders, ext.responseHeaders);
+                }
                 writeResponseHead(clientOut, outCode, outReason, outHeaders);
                 headerSent = true;
                 streamResponseBody(upIn, clientOut, respMap);
@@ -445,6 +501,39 @@ public final class LocalProxy implements Closeable {
     private static String escapeHtml(String s) {
         if (s == null) return "";
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    /** 把扩展 DNR 的 redirect 解析为可发送的绝对地址；不合法则返回 null（请求照常继续）。 */
+    private String resolveExtensionRedirect(ExtensionNetwork.Combined ext) {
+        String target = ext.redirectUrl;
+        if (target == null && ext.redirectPath != null) {
+            ExtensionPolicy p = extensionPolicy;
+            if (p != null && ext.redirectExtensionId != null) {
+                try {
+                    target = p.extensionResourceUrl(ext.redirectExtensionId, ext.redirectPath);
+                } catch (Throwable ignored) {
+                    target = null;
+                }
+            }
+        }
+        if (target == null) return null;
+        if (!target.startsWith("http://") && !target.startsWith("https://")) return null;
+        if (target.length() > 4096) return null;
+        for (int i = 0; i < target.length(); i++) {
+            char c = target.charAt(i);
+            if (c <= 0x20 || c == 0x7f) return null;
+        }
+        return target;
+    }
+
+    private static void sendRedirect(OutputStream out, String location) throws IOException {
+        String head = "HTTP/1.1 302 Found\r\n"
+                + "Location: " + location + "\r\n"
+                + "Content-Length: 0\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "Connection: close\r\n\r\n";
+        out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+        out.flush();
     }
 
     // ---------------------------------------------------------------- body framing

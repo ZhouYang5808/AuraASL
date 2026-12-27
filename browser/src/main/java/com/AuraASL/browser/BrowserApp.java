@@ -14,6 +14,7 @@ public class BrowserApp extends Application {
     private static BrowserApp instance;
 
     private volatile RuleEngine engine = RuleEngine.parse("");
+    private volatile ExtensionRuntime extensions;
     private volatile LocalProxy proxy;
     private volatile String proxyMessage = "正在启动本地代理…";
     private volatile boolean proxyReady;
@@ -40,7 +41,10 @@ public class BrowserApp extends Application {
             }
         }
         try {
+            ExtensionRuntime ext = new ExtensionRuntime(this);
+            extensions = ext;
             LocalProxy p = new LocalProxy(engine);
+            p.setExtensionPolicy(ext);
             int port = p.start();
             proxy = p;
             p.setLogger(line -> Log.d(TAG, line));
@@ -74,6 +78,10 @@ public class BrowserApp extends Application {
 
     public RuleEngine getEngine() {
         return engine;
+    }
+
+    public ExtensionRuntime getExtensions() {
+        return extensions;
     }
 
     public void reloadRules(String text) {

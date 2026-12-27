@@ -2,13 +2,36 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.5**（包名 `com.AuraASL.desktop`，1.39 图形化第六步，versionCode 6）；浏览器 **AuraASL 浏览器 1.0**（包名 `com.AuraASL.browser`，1.40，versionCode 1）
+- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.5**（包名 `com.AuraASL.desktop`，1.39 图形化第六步，versionCode 6）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.41 — 2026-12-27（浏览器 · 第二步：AuraASL 浏览器 1.1 扩展兼容层，支持安装 Chrome / Firefox 扩展包）
+
+**独立浏览器内置 WebExtensions 兼容层：可安装 `.zip / .crx / .xpi` 扩展包，在隔离世界注入内容脚本、隐藏后台 WebView 承载 background / service_worker，提供 `chrome.*` 基础 API 桥接，并把扩展的 `declarativeNetRequest` 规则接入本地代理与 HTTPS 拦截，与内置文本规则一起生效。**
+
+- **扩展包解析与安全校验 `ExtensionPackage`（纯 Java）**：支持 ZIP / XPI 与 CRX2 / CRX3（自动跳过 CRX 头定位 ZIP）；限制条目数 4000、单文件 8 MB、解压总量 48 MB；拒绝 `..`、绝对路径等不安全条目；自动剥掉包内多余的单层目录；读取 `manifest.json` 与 `_locales/<default_locale>/messages.json`（`__MSG_key__` 本地化，键名不区分大小写）。
+- **Manifest 解析 `ExtensionManifest`（MV2 / MV3 子集）**：`name / version / description / permissions / optional_permissions / host_permissions`（`permissions` 里的主机匹配也归入主机权限）；`content_scripts`（`matches / exclude_matches / js / css / run_at`（document_start / end / idle）/ `all_frames`）；`background`（MV2 `scripts / page`、MV3 `service_worker`、`type: module` 识别）；`action / browser_action / page_action`；`options_ui / options_page`；`declarative_net_request.rule_resources`；`web_accessible_resources`（MV2 字符串数组 / MV3 对象数组）；按 `key` 或名称计算稳定的 Chrome 风格 32 位扩展 ID。
+- **本地扩展存储 `ExtensionStore`**：安装到应用私有目录 `extensions/<id>/`（先写临时目录再替换，避免半装状态）；记录启用状态、安装时间、来源文件名；支持列表、查找、启用 / 停用、卸载（递归删除）、按扩展读写的 `storage` 数据；启动时容错加载，损坏的扩展单条跳过不拖垮其他扩展。
+- **DNR 网络规则引擎 `ExtensionNetwork`（纯 Java）**：解析静态规则文件（支持 `[ {...}, {...} ]` 数组与 `{"rules":[...]}` 包装）；动作 `block / allow / allowAllRequests / redirect`（`url`、`extensionPath`、`regexSubstitution`）/ `modifyHeaders`（`requestHeaders / responseHeaders` 的 `set / append / remove`）；条件 `urlFilter`（`*` 通配、`|` 开头结尾锚定、`||` 域名锚定、`^` 分隔符）、`regexFilter`、`requestDomains / excludedRequestDomains`、`initiatorDomains / excludedInitiatorDomains`、`domainType`（firstParty / thirdParty）、`resourceTypes / excludedResourceTypes`、`requestMethods / excludedRequestMethods`、`priority`；allow 优先于 block，高优先级改写低优先级，规则按扩展聚合，跨扩展时按优先级与顺序合并请求 / 响应头操作与重定向；`isRegexSupported` 校验非法正则，忽略 `tabIds` / `queryTransform` / `upgradeScheme` 等暂不支持字段。
+- **接入本地代理与 HTTPS 拦截**：`LocalProxy` 的明文 HTTP 与 CONNECT 主机拦截在原有文本规则之前先过扩展 DNR（扩展 `block` → 403、`redirect` → 302 Location、`extensionPath` 映射为 `https://aura-extension.invalid/<扩展ID>/<路径>`），`modifyHeaders` 合并到请求 / 响应头；`BrowserWebViewClient` 的 HTTPS GET/HEAD 重发同样应用扩展的 DNR，并把扩展重定向 / 状态码 / 响应头改写带回。内容脚本注入、`web_accessible_resources` 与扩展页面通过 `ExtensionResourceHandler` 在虚拟域名 `aura-extension.invalid` 提供（仅已启用扩展、校验路径不越界、按扩展声明决定是否对外开放），`ExtensionRuntime` 在每页 `document_start` 组装注入包。
+- **隔离世界 JS shim `assets/ext_shim.js` + `assets/ext_runner.js`**：内容脚本运行在每扩展独立的隔离世界（AndroidX WebKit 1.16.0 `addWebMessageListener` + `addJavaScriptOnEvent` / `WebViewCompat` 隔离世界注入），通过原生 `auraNative` 桥对象请求，扩展代码接触不到桥本身；`ext_runner.js` 负责 API 请求 / 回复、`eval` 执行下发脚本、消息投递与事件派发。
+  - `chrome.runtime`：`id / getURL / getManifest / lastError / sendMessage / onMessage / onInstalled / onStartup`（同时把 `browser.*` 指到同一对象，Firefox 风格 Promise 与 Chrome 风格回调都接受：不传回调返回 Promise，传回调走 `lastError`）。
+  - `chrome.storage.local / sync`：`get`（`null` / 字符串 / 数组 / 带默认值的对象）、`set`、`remove`、`clear`、`onChanged`（返回 `oldValue / newValue` 变更集）；数据由原生 `ExtensionStorage` 按扩展持久化。
+  - `chrome.tabs`：`query`（当前活动标签）、`get`、`create`、`update`（仅单个前台标签，`tabs.create / update` 打开 `http(s)` 或扩展页面）；`tabs.sendMessage` 暂不支持并返回明确错误。
+  - `chrome.action / browserAction`：`setBadgeText / setTitle / setBadgeBackgroundColor` 原生记录（扩展管理页可查）；`runtime.openOptionsPage`、`runtime.getPlatformInfo` 可用。
+  - `chrome.i18n`：`getMessage(name, substitutions)` 读取 `_locales` 默认语言消息并替换 `$1..$n`，`getUILanguage / getAcceptLanguages` 返回中文环境；`chrome.permissions` 提供 `contains / request / remove`（`request` 一律拒绝，不动态提权）。
+  - 未实现的 API 返回明确中文错误（`不支持的 API：xxx（AuraASL 扩展兼容层 1.1）` / `scripting.* 暂不支持（AuraASL 1.1）`），不会静默挂起；`chrome.browserAction` 为 `action` 的 MV2 别名。
+- **扩展管理页 `ExtensionsActivity`（浏览器工具栏「扩展」进入）**：系统文件选择器选 `.zip / .crx / .xpi`（单包上限 32 MB），安装前弹窗列出扩展名、版本、权限与主机范围并提示「扩展会在隔离世界运行、按 DNR 改写网络请求，请只安装可信来源」；列表显示启用开关、版本、权限摘要、DNR 规则数与注入 / API 调用计数；支持停用 / 启用、卸载；一键「安装示例扩展」；同时显示当前代理与隔离注入能力状态。
+- **内置示例扩展 `SampleExtension`（MV3）**：`rules.json` 对 `https://example.com/*` 的主文档 `modifyHeaders` 加 `X-Aura-Sample: 1`，`content.js` 在页面右下角显示「AuraASL 示例扩展已注入 · 后台回复 pong」徽标（向 `background` 的 `serviceWorker` 发消息收回复），用于验证「内容脚本 + 隔离世界 + 后台消息 + DNR」全链路。
+- **浏览器界面接入**：`BrowserActivity` 在工具栏新增「扩展」入口；同时挂载主 WebView 的隔离世界桥、隐藏后台 WebView（`aura-extension.invalid/_bg`，承载所有扩展的 serviceWorker / 后台页消息）与 `ExtensionResourceHandler`；页面加载 / 标题变化同步活动标签给 `tabs` API；扩展配置版本变化后回到前台自动重挂并提示「扩展配置已更新，刷新当前页后生效」；退出时清理。
+- **依赖与版本**：浏览器升到 **1.1**（versionCode 2），`androidx.webkit:webkit` 由 1.12.1 升到 **1.16.0**（隔离世界注入与消息桥需要），`AndroidManifest.xml` 新增 `ExtensionsActivity`；`dist/auraasl-browser-1.1.apk` 约 1.1 MB，同签名 `9a3c4075…07252c`，可覆盖安装 1.0。
+- **测试**：新增 `tools/browsertest/src/com/AuraASL/browser/ExtensionHostTest.java`（已接入 `build.sh`）：`MiniJson` 解析 / 序列化、manifest MV2 / MV3 字段与本地化、扩展 ID 稳定计算、ZIP 打包解析 / CRX 头 / 路径穿越拒绝 / 超大条目拒绝、扩展存储安装 / 停用 / 启用 / 卸载 / 持久化、`storage` 助手（get/set/remove/clear/diff 旧值新值）、DNR 全条件与动作（urlFilter 通配 / 锚定 / 域名锚定 / 正则 / 域 / 资源类型 / 方法 / 优先级 / allow 优先 / 跨扩展合并 / 非法正则）、示例扩展全链路、`LocalProxy` 联合 DNR（改请求头 / 响应头 / block / redirect / extensionPath 重定向）；`ExtensionHostTest OK (187 checks)`。另保留 `BrowserHostTest`（58 项断言）全部通过；`./gradlew :browser:assembleRelease` 通过并产出 1.1 APK。
+- **当前边界**：扩展页（`popup / options`）暂不作为可交互页面打开、`scripting` / `tabs.sendMessage` / `webRequest` 阻塞式 API / `permissions.request` 动态提权未实现；MV3 Service Worker 以隐藏后台页承载、无独立生命周期与休眠唤醒；`declarativeNetRequest` 不支持动态规则与 `queryTransform / upgradeScheme / tabIds`；HTTPS 改写仍只覆盖 GET/HEAD（不启用 MITM）。
 
 ## 1.40 — 2026-12-27（浏览器 · 第一步：独立 AuraASL 浏览器 1.0，本地代理 + WebView 响应拦截）
 

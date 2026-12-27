@@ -40,5 +40,12 @@
             android:exported="false"
             android:label="@string/rules_title"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ExtensionsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:exported="false"
+            android:label="扩展"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

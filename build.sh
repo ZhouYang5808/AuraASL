@@ -153,6 +153,24 @@ if command -v javac >/dev/null 2>&1; then
         tools/browsertest/src/com/AuraASL/browser/BrowserHostTest.java
   timeout 90 java -cp /tmp/auraasl_browsertest com.AuraASL.browser.BrowserHostTest
 
+  # 浏览器扩展兼容层（1.1）：manifest 解析 / 扩展包安全校验 / 存储 / DNR 规则合并 / 示例扩展 / 代理联合 DNR
+  rm -rf /tmp/auraasl_exthosttest && mkdir -p /tmp/auraasl_exthosttest
+  javac -encoding UTF-8 -d /tmp/auraasl_exthosttest \
+        -sourcepath "browser/src/main/java:tools/browsertest/src" \
+        browser/src/main/java/com/AuraASL/browser/MiniJson.java \
+        browser/src/main/java/com/AuraASL/browser/ExtensionManifest.java \
+        browser/src/main/java/com/AuraASL/browser/ExtensionPackage.java \
+        browser/src/main/java/com/AuraASL/browser/ExtensionStore.java \
+        browser/src/main/java/com/AuraASL/browser/ExtensionNetwork.java \
+        browser/src/main/java/com/AuraASL/browser/ExtensionPolicy.java \
+        browser/src/main/java/com/AuraASL/browser/ExtensionStorage.java \
+        browser/src/main/java/com/AuraASL/browser/SampleExtension.java \
+        browser/src/main/java/com/AuraASL/browser/RuleEngine.java \
+        browser/src/main/java/com/AuraASL/browser/HttpRewrite.java \
+        browser/src/main/java/com/AuraASL/browser/LocalProxy.java \
+        tools/browsertest/src/com/AuraASL/browser/ExtensionHostTest.java
+  timeout 90 java -cp /tmp/auraasl_exthosttest com.AuraASL.browser.ExtensionHostTest
+
   # 核心文件接口（GuestFiles）：rootfs / 共享文件夹映射 / 越界保护 / 读写，宿主 JVM 直接跑
   rm -rf /tmp/auraasl_guestftest && mkdir -p /tmp/auraasl_guestftest
   javac -encoding UTF-8 -d /tmp/auraasl_guestftest \

@@ -3,6 +3,7 @@ package com.AuraASL.browser;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -13,8 +14,11 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -53,6 +57,8 @@ public class BrowserActivity extends Activity {
     private ProgressBar progress;
     private boolean showingHome;
     private boolean initialLoaded;
+    private WebView backgroundWebView;
+    private int attachedExtensionVersion = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -124,6 +130,12 @@ public class BrowserActivity extends Activity {
         rules.setOnClickListener(v -> startActivity(new Intent(this, RulesActivity.class)));
         bar.addView(rules);
 
+        TextView exts = navButton("扩展", 0);
+        exts.setTextSize(13);
+        exts.setPadding(dp(8), 0, dp(8), 0);
+        exts.setOnClickListener(v -> startActivity(new Intent(this, ExtensionsActivity.class)));
+        bar.addView(exts);
+
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         progress.setVisibility(View.GONE);
@@ -151,6 +163,8 @@ public class BrowserActivity extends Activity {
                 if (url != null && !url.startsWith("about:")) {
                     showingHome = false;
                     address.setText(url);
+                    ExtensionRuntime rt = BrowserApp.get().getExtensions();
+                    if (rt != null) rt.setActiveTab(url, null);
                 }
                 progress.setVisibility(View.VISIBLE);
                 progress.setProgress(Math.max(progress.getProgress(), 5));
@@ -161,6 +175,8 @@ public class BrowserActivity extends Activity {
                 if (url != null && !url.startsWith("about:")) {
                     showingHome = false;
                     address.setText(url);
+                    ExtensionRuntime rt = BrowserApp.get().getExtensions();
+                    if (rt != null && webView != null) rt.setActiveTab(url, webView.getTitle());
                 }
                 progress.setVisibility(View.GONE);
             }
@@ -175,6 +191,18 @@ public class BrowserActivity extends Activity {
         root.addView(webView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        attachExtensions();
+        setupBackgroundHost(root);
+        ExtensionRuntime runtime = BrowserApp.get().getExtensions();
+        if (runtime != null) {
+            runtime.setTabHost(url -> runOnUiThread(() -> {
+                if (isFinishing() || webView == null) return;
+                showingHome = false;
+                address.setText(url);
+                webView.loadUrl(url);
+            }));
+        }
+
         BrowserApp.get().whenProxyReady(() -> {
             if (isFinishing()) return;
             if (!initialLoaded) {
@@ -187,6 +215,66 @@ public class BrowserActivity extends Activity {
                 }
             }
         });
+    }
+
+    /** 把扩展隔离世界桥挂到主 WebView（每次扩展配置变化后需重新挂）。 */
+    private void attachExtensions() {
+        ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        if (rt == null || webView == null) return;
+        ExtensionBridge.attach(webView, rt, false);
+        attachedExtensionVersion = rt.version();
+    }
+
+    /** 隐藏后台 WebView：承载所有扩展的 background service worker / 后台脚本与消息通道。 */
+    private void setupBackgroundHost(LinearLayout root) {
+        final ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        if (rt == null) return;
+        WebView bg = new WebView(this);
+        WebSettings bs = bg.getSettings();
+        bs.setJavaScriptEnabled(true);
+        bs.setDomStorageEnabled(true);
+        bs.setDatabaseEnabled(true);
+        bs.setAllowFileAccess(false);
+        bs.setAllowContentAccess(false);
+        bg.setBackgroundColor(Color.TRANSPARENT);
+        bg.setFocusable(false);
+        bg.setClickable(false);
+        bg.setAlpha(0f);
+        bg.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                try {
+                    return ExtensionResourceHandler.serve(rt, req.getUrl(), req.getMethod());
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                return true;
+            }
+        });
+        ExtensionBridge.attach(bg, rt, true);
+        backgroundWebView = bg;
+        bg.loadUrl(ExtensionRuntime.BG_URL);
+        root.addView(bg, new LinearLayout.LayoutParams(1, 1));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        if (rt == null || webView == null) return;
+        if (attachedExtensionVersion != -1 && rt.version() != attachedExtensionVersion) {
+            ExtensionBridge.attach(webView, rt, false);
+            attachedExtensionVersion = rt.version();
+            if (backgroundWebView != null) {
+                ExtensionBridge.attach(backgroundWebView, rt, true);
+                backgroundWebView.loadUrl(ExtensionRuntime.BG_URL);
+            }
+            Toast.makeText(this, "扩展配置已更新，刷新当前页后生效", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private TextView navButton(String text, int widthDp) {
@@ -260,11 +348,20 @@ public class BrowserActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        ExtensionRuntime rt = BrowserApp.get().getExtensions();
+        if (rt != null) rt.setTabHost(null);
         if (webView != null) {
             webView.setWebViewClient(null);
             if (isFinishing()) {
                 webView.destroy();
                 webView = null;
+            }
+        }
+        if (backgroundWebView != null) {
+            backgroundWebView.setWebViewClient(null);
+            if (isFinishing()) {
+                backgroundWebView.destroy();
+                backgroundWebView = null;
             }
         }
         super.onDestroy();

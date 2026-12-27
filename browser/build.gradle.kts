@@ -12,8 +12,8 @@ android {
         applicationId = "com.AuraASL.browser"
         minSdk = 26
         targetSdk = auraaslTargetSdk
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     compileOptions {
@@ -37,5 +37,5 @@ android {
 }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.webkit:webkit:1.16.0")
 }
