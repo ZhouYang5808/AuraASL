@@ -212,7 +212,48 @@ public final class DesktopCoreTest {
         check(bad.statusMessage().contains("rootfs"), "错误原因可见: " + bad.statusMessage());
         check(bad.title().contains("未连接"), "错误标题: " + bad.title());
 
-        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话）");
+        // 文本缓冲：打开文件时整段载入、光标回到开头
+        TextBuffer ftb = new TextBuffer();
+        ftb.setText("abc\ndef");
+        check("abc\ndef".equals(ftb.text()) && ftb.caret() == 0, "setText 载入内容且光标归零");
+        ftb.insert("X");
+        check("Xabc\ndef".equals(ftb.text()) && ftb.caret() == 1, "载入后输入从开头插入");
+        ftb.setText("");
+        check(ftb.length() == 0 && ftb.caret() == 0, "setText 空串");
+
+        // 核心文件接口行协议解析（与 core 的 GuestFiles 对应）
+        GuestFileProto.ListResult lr = GuestFileProto.parseList(
+                "OK\nd\tDesktop\t0\nf\tnotes.txt\t170\nf\tmy\\tfile.txt\t5\n");
+        check(lr.error == null, "列目录成功: " + lr.error);
+        check(lr.entries.size() == 3, "列目录 3 项: " + lr.entries.size());
+        check(lr.entries.get(0).dir && "Desktop".equals(lr.entries.get(0).name), "目录项 Desktop");
+        check(!lr.entries.get(1).dir && "notes.txt".equals(lr.entries.get(1).name)
+                && lr.entries.get(1).size == 170, "文件项 notes.txt/170");
+        check("my\tfile.txt".equals(lr.entries.get(2).name), "转义文件名还原: " + lr.entries.get(2).name);
+        check(lr.entries.get(0).name.equals("Desktop"), "目录名");
+        GuestFileProto.ListResult lrErr = GuestFileProto.parseList(
+                "ERR\t核心尚未安装 Ubuntu 24.04 rootfs");
+        check(lrErr.error != null && lrErr.error.contains("rootfs") && lrErr.entries.isEmpty(),
+                "列目录错误透传: " + lrErr.error);
+        check(GuestFileProto.parseList("OK\n").entries.isEmpty(), "空目录");
+        check(GuestFileProto.parseList(null).error != null, "空响应报错");
+
+        GuestFileProto.ReadResult rr = GuestFileProto.parseRead("OK\t5\tT\t0\nhello");
+        check(rr.error == null && rr.text.equals("hello") && rr.size == 5
+                && !rr.binary && !rr.truncated, "读文本成功");
+        GuestFileProto.ReadResult rrT = GuestFileProto.parseRead("OK\t999\tT\t1\nhead");
+        check(rrT.truncated && rrT.text.equals("head") && rrT.size == 999, "读文本截断标记");
+        GuestFileProto.ReadResult rrB = GuestFileProto.parseRead("OK\t999\tB\t1\n");
+        check(rrB.binary && rrB.text == null && rrB.truncated, "二进制文件不返回正文");
+        GuestFileProto.ReadResult rrE = GuestFileProto.parseRead("ERR\t拒绝访问");
+        check(rrE.error != null && rrE.error.contains("拒绝"), "读文件错误透传: " + rrE.error);
+
+        GuestFileProto.WriteResult wr = GuestFileProto.parseWrite("OK\t76");
+        check(wr.ok && wr.error == null && wr.size == 76, "保存成功 + 字节数");
+        GuestFileProto.WriteResult wrE = GuestFileProto.parseWrite("ERR\t磁盘已满");
+        check(!wrE.ok && wrE.error != null && wrE.error.contains("磁盘"), "保存错误透传: " + wrE.error);
+
+        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议）");
         else System.out.println("DesktopCoreTest FAILED: " + fails);
         if (fails > 0) System.exit(1);
     }

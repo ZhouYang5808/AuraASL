@@ -17,7 +17,8 @@ public class DesktopActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        view = new DesktopView(this, new CoreTerminalBackend.Factory(getApplicationContext()));
+        view = new DesktopView(this, new CoreTerminalBackend.Factory(getApplicationContext()),
+                new CoreFileService.Factory(getApplicationContext()));
         setContentView(view);
         applyImmersive();
     }

@@ -15,6 +15,8 @@ public class Context {
 
     public Resources getResources() { return res; }
 
+    public Context getApplicationContext() { return this; }
+
     public SharedPreferences getSharedPreferences(String name, int mode) {
         SharedPreferences sp = prefs.get(name);
         if (sp == null) {

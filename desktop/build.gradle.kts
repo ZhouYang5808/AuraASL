@@ -13,8 +13,8 @@ android {
         applicationId = "com.AuraASL.desktop"
         minSdk = 26
         targetSdk = auraaslTargetSdk
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         ndk {
             abiFilters.clear()
             abiFilters.add("arm64-v8a")

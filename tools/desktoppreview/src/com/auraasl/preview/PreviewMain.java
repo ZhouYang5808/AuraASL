@@ -140,7 +140,7 @@ public final class PreviewMain {
 
         // ---------- 2400x1080 @3x（800x360dp） ----------
         setupGeometry(3f, 2400, 1080);
-        DesktopView v = new DesktopView(new Context(d), FakeTerminalBackend.factory());
+        DesktopView v = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
         v.shimResize(W, H);
         render(v, W, H, new File(dir, "01-desktop.png"));
 
@@ -190,14 +190,14 @@ public final class PreviewMain {
 
         // ---------- 2340x1080 @2.75x ----------
         setupGeometry(2.75f, 2340, 1080);
-        DesktopView v2 = new DesktopView(new Context(d), FakeTerminalBackend.factory());
+        DesktopView v2 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
         v2.shimResize(W, H);
         tap(v2, btnCx, btnCy);
         render(v2, W, H, new File(dir, "11-2340x1080-kb.png"));
 
         // ---------- 新交互：长按拖动桌面图标 ----------
         setupGeometry(3f, 2400, 1080);
-        DesktopView v3 = new DesktopView(new Context(d), FakeTerminalBackend.factory());
+        DesktopView v3 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
         v3.shimResize(W, H);
         float iconCx = 10f * d + 56f * d + 36f * d;
         float iconCy = topBarH + 28f * d;
@@ -205,7 +205,7 @@ public final class PreviewMain {
         render(v3, W, H, new File(dir, "12-icon-dragged.png"));
 
         // ---------- 新交互：双指滚轮（终端历史） ----------
-        DesktopView v4 = new DesktopView(new Context(d), FakeTerminalBackend.factory());
+        DesktopView v4 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
         v4.shimResize(W, H);
         tap(v4, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
         tap(v4, btnCx, btnCy);                                        // 分体键盘
@@ -219,7 +219,7 @@ public final class PreviewMain {
         // ---------- 新交互：长按选择终端文本 → 拖动扩展 → 复制 ----------
         setupGeometry(3f, 2400, 1080);
         Context ctx5 = new Context(d);
-        DesktopView v5 = new DesktopView(ctx5, FakeTerminalBackend.factory());
+        DesktopView v5 = new DesktopView(ctx5, FakeTerminalBackend.factory(), FakeFileService.factory());
         v5.shimResize(W, H);
         tap(v5, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
         tap(v5, btnCx, btnCy);                                         // 分体键盘
@@ -289,6 +289,56 @@ public final class PreviewMain {
                 + " text=[" + ctx5.shimClipboard().shimText() + "]");
         tap(v5, cancelCx, byAll + 17f * d);
         render(v5, W, H, new File(dir, "19-selection-cancelled.png"));
+
+        // ---------- 新版「文件」：真实核心 rootfs 主目录 / 浏览 / 打开文本 / 保存 ----------
+        setupGeometry(3f, 2400, 1080);
+        FakeFileService fs6 = new FakeFileService();
+        DesktopView v6 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), () -> fs6);
+        v6.shimResize(W, H);
+        tap(v6, dockCx, dockTop + 6f * d + 0f * pitch + pitch / 2f); // 打开文件（Dock 第 1 项）
+        render(v6, W, H, new File(dir, "20-files-home.png"));
+
+        // 文件窗口（第一个窗口，cascade = -1）网格坐标
+        float fww = Math.min(W * 0.58f, 600f * d);
+        float fwh = Math.min(H * 0.72f, 430f * d);
+        float fcx = ((84f * d) + (W - 12f * d)) / 2f;
+        float fcy = ((topBarH + 8f * d) + (H - 12f * d)) / 2f;
+        float fwx = fcx - fww / 2f - 18f * d;
+        float fwy = fcy - fwh / 2f - 14f * d;
+        float fpad = 14f * d;
+        float fcw = (fww - 2f * fpad) / 4f;
+        float fch = 84f * d;
+        float fgridTop = fwy + 36f * d + 36f * d + 8f * d;
+        // 主目录：第 0 项是「上一级」，Downloads 是第 4 项（第 0 行第 3 列）
+        tap(v6, fwx + fpad + 3f * fcw + fcw / 2f, fgridTop + fch / 2f);
+        render(v6, W, H, new File(dir, "21-files-downloads.png"));
+
+        // Downloads 第 0 项是「上一级」，notes.txt 是第 2 项（第 0 行第 1 列）→ 文本编辑器打开
+        tap(v6, fwx + fpad + 1f * fcw + fcw / 2f, fgridTop + fch / 2f);
+        render(v6, W, H, new File(dir, "22-file-opened.png"));
+
+        // 编辑器窗口（第二个窗口，cascade = 0）顶部的「保存」按钮
+        float ewx = fcx - fww / 2f;
+        float ewy = fcy - fwh / 2f;
+        float saveCx = ewx + fww - 16f * d - 26f * d;
+        float saveCy = ewy + 36f * d + 8f * d + 12f * d;
+        tap(v6, saveCx, saveCy);
+        render(v6, W, H, new File(dir, "23-file-saved.png"));
+        System.out.println("saved path=[" + fs6.lastWritePath() + "] len=" + fs6.lastWriteText().length());
+
+        // 共享文件夹（主目录第 8 项：第 1 行第 3 列）
+        DesktopView v7 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v7.shimResize(W, H);
+        tap(v7, dockCx, dockTop + 6f * d + 0f * pitch + pitch / 2f);
+        tap(v7, fwx + fpad + 3f * fcw + fcw / 2f, fgridTop + fch + fch / 2f);
+        render(v7, W, H, new File(dir, "24-files-share.png"));
+
+        // 主目录 → 上一级 → 根文件系统 /
+        DesktopView v8 = new DesktopView(new Context(d), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v8.shimResize(W, H);
+        tap(v8, dockCx, dockTop + 6f * d + 0f * pitch + pitch / 2f);
+        tap(v8, fwx + fpad + fcw / 2f, fgridTop + fch / 2f); // 「上一级」第 0 项
+        render(v8, W, H, new File(dir, "25-files-rootfs.png"));
 
         System.out.println("preview done");
     }

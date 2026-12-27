@@ -19,4 +19,7 @@ interface IAuraCore {
     void importLegacy(IPrepareCallback cb);   /* 从旧版 WSL1（com.wsl1.core）导入旧 rootfs */
     void repairLegacy(IPrepareCallback cb);   /* 从旧版 WSL1 补全 /usr/local、npm/nvm 与用户配置（合并，不删当前环境） */
     String ensureShareFolder();   /* 确保手机「内部存储/AuraASL」共享文件夹存在，返回说明 */
+    String listGuestDir(String path);   /* 列出 rootfs / 手机共享目录（行协议） */
+    String readGuestFile(String path, int maxBytes);   /* 读取 rootfs 文本文件（行协议） */
+    String writeGuestFile(String path, String text);   /* 覆盖写入 rootfs 文本文件（行协议） */
 }

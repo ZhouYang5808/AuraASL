@@ -35,6 +35,7 @@ public class CoreService extends Service {
     private static final int NOTIF_ID = 0x57A1;
 
     private RootfsManager rootfs;
+    private GuestFiles guestFiles;
     private final java.util.Map<Integer, ParcelFileDescriptor> owners =
             new java.util.HashMap<>();
 
@@ -296,6 +297,49 @@ public class CoreService extends Service {
         }
 
         @Override
+        public String listGuestDir(String path) {
+            try {
+                if (rootfs == null || !rootfs.isReady()) {
+                    return "ERR\t核心尚未安装 Ubuntu 24.04 rootfs，请先打开「AuraASL 核心」安装";
+                }
+                if (guestFiles == null) guestFiles = new GuestFiles(CoreService.this, rootfs.rootfsDir);
+                rootfs.ensureGuestHomeDirs();
+                return guestFiles.list(path);
+            } catch (Throwable e) {
+                Log.w(TAG, "listGuestDir: " + e);
+                return "ERR\t列出目录失败：" + msgOf(e);
+            }
+        }
+
+        @Override
+        public String readGuestFile(String path, int maxBytes) {
+            try {
+                if (rootfs == null || !rootfs.isReady()) {
+                    return "ERR\t核心尚未安装 Ubuntu 24.04 rootfs，请先打开「AuraASL 核心」安装";
+                }
+                if (guestFiles == null) guestFiles = new GuestFiles(CoreService.this, rootfs.rootfsDir);
+                return guestFiles.read(path, maxBytes);
+            } catch (Throwable e) {
+                Log.w(TAG, "readGuestFile: " + e);
+                return "ERR\t读取文件失败：" + msgOf(e);
+            }
+        }
+
+        @Override
+        public String writeGuestFile(String path, String text) {
+            try {
+                if (rootfs == null || !rootfs.isReady()) {
+                    return "ERR\t核心尚未安装 Ubuntu 24.04 rootfs，请先打开「AuraASL 核心」安装";
+                }
+                if (guestFiles == null) guestFiles = new GuestFiles(CoreService.this, rootfs.rootfsDir);
+                return guestFiles.write(path, text);
+            } catch (Throwable e) {
+                Log.w(TAG, "writeGuestFile: " + e);
+                return "ERR\t写入文件失败：" + msgOf(e);
+            }
+        }
+
+        @Override
         public SessionHandle openSession(String command, String[] env, int cols, int rows) {
             try {
                 return doOpen(command, env, cols, rows);
@@ -327,6 +371,7 @@ public class CoreService extends Service {
     public void onCreate() {
         super.onCreate();
         rootfs = new RootfsManager(this);
+        guestFiles = new GuestFiles(this, rootfs.rootfsDir);
         startAsForeground();
         /*
          * 预热：native 库要 dlopen、重定位、建翻译表、起监管线程。低端机上
@@ -538,5 +583,11 @@ public class CoreService extends Service {
         if (cur.length() > 0) out.add(cur.toString());
         if (out.isEmpty()) out.add("/bin/bash");
         return out.toArray(new String[0]);
+    }
+
+    private static String msgOf(Throwable t) {
+        if (t == null) return "未知错误";
+        String m = t.getMessage();
+        return (m == null || m.isEmpty()) ? t.getClass().getSimpleName() : m;
     }
 }

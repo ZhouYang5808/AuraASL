@@ -48,6 +48,8 @@ final class DeskWindows {
         void copyText(String text);
         /** 轻提示（剪贴板为空、复制失败等） */
         void hint(String text);
+        /** 切回界面线程执行（核心文件回调在后台线程） */
+        void runOnUi(Runnable r);
     }
 
     static final class Win {
@@ -62,8 +64,19 @@ final class DeskWindows {
         // 文本编辑器
         TextBuffer buf;
 
-        // 文件
-        int filesSel = -1;
+        // 文件（真实核心 rootfs / 手机共享目录）
+        String filesPath = "/root";
+        ArrayList<GuestFileService.Entry> files = new ArrayList<>();
+        boolean filesLoading;
+        boolean filesStarted;
+        String filesError;
+        long filesReqSeq;
+
+        // 文本编辑器从核心文件打开时：文件名 / 路径与「保存」按钮位置
+        String editorName;
+        String editorPath;
+        float saveL, saveT, saveR, saveB;
+        boolean saveShown;
 
         // 双指滚轮：内容纵向滚动（像素）
         float scrollY;
@@ -120,23 +133,26 @@ final class DeskWindows {
         Win win;
     }
 
-    static final String[] FILE_ITEMS = {"桌面", "文档", "下载", "音乐", "图片", "视频", "回收站"};
+    static final int FILE_COLS = 4;
 
     private final Ui ui;
     private final Host host;
     private final float d;
     private final TerminalBackend.Factory backendFactory;
+    private final GuestFileService fileService;
     private final ArrayList<Win> wins = new ArrayList<>();
     private Win textFocus;
     private int cascade;
 
     private float W, H, topBar;
 
-    DeskWindows(Ui ui, Host host, TerminalBackend.Factory backendFactory) {
+    DeskWindows(Ui ui, Host host, TerminalBackend.Factory backendFactory,
+                GuestFileService fileService) {
         this.ui = ui;
         this.host = host;
         this.d = ui.d;
         this.backendFactory = backendFactory;
+        this.fileService = fileService;
     }
 
     float headerH() { return 36f * d; }
@@ -188,6 +204,12 @@ final class DeskWindows {
         }
         if (w.isText()) textFocus = w;
         if (host.keyboardOpen()) fitOne(w, host.keyboardTop());
+        if (app == APP_FILES) {
+            // 首次打开进主目录；再次从 Dock 打开时刷新当前目录（终端里新建的文件立刻可见）
+            String p = w.filesStarted ? w.filesPath : "/root";
+            w.filesStarted = true;
+            navigate(w, p);
+        }
         return w;
     }
 
@@ -249,6 +271,15 @@ final class DeskWindows {
     boolean closeTop() {
         if (wins.isEmpty()) return false;
         close(wins.get(wins.size() - 1));
+        return true;
+    }
+
+    /** 返回键：最上层是文件窗口且不在根目录时回上一级（返回 true 表示已处理） */
+    boolean filesBack() {
+        if (wins.isEmpty()) return false;
+        Win w = wins.get(wins.size() - 1);
+        if (w.app != APP_FILES || w.filesPath == null || "/".equals(w.filesPath)) return false;
+        navigate(w, parentPath(w.filesPath));
         return true;
     }
 
@@ -594,20 +625,49 @@ final class DeskWindows {
     int tapContent(Win w, float px, float py) {
         float contentTop = w.y + headerH();
         if (w.app == APP_FILES) {
-            float padX = 14f * d;
-            float cellW = (w.w - 2f * padX) / 4f;
-            float cellH = 80f * d;
-            float gx = px - (w.x + padX);
-            float gy = py - (contentTop + 36f * d + 8f * d) + w.scrollY;
-            if (gx >= 0 && gy >= 0) {
-                int col = (int) (gx / cellW);
-                int row = (int) (gy / cellH);
-                int idx = row * 4 + col;
-                if (col >= 0 && col < 4 && idx >= 0 && idx < FILE_ITEMS.length) {
-                    w.filesSel = (w.filesSel == idx) ? -1 : idx;
-                    return TAP_FILES;
-                }
+            float barH = fileBarH();
+            if (py >= contentTop && py < contentTop + barH) {
+                // 点路径条 = 返回上一级目录
+                if (w.filesPath != null && !"/".equals(w.filesPath)) navigate(w, parentPath(w.filesPath));
+                return TAP_NONE;
             }
+            if (w.filesError != null) {
+                navigate(w, w.filesPath);
+                return TAP_NONE;
+            }
+            if (w.filesLoading && w.files.isEmpty()) return TAP_NONE;
+            float padX = filePadX();
+            float cellW = (w.w - 2f * padX) / FILE_COLS;
+            float cellH = fileCellH();
+            float gy0 = contentTop + barH + 8f * d - w.scrollY;
+            float gx = px - (w.x + padX);
+            float gy = py - gy0;
+            if (gx < 0 || gy < 0) return TAP_NONE;
+            int col = (int) (gx / cellW);
+            int row = (int) (gy / cellH);
+            if (col < 0 || col >= FILE_COLS) return TAP_NONE;
+            int idx = row * FILE_COLS + col;
+            if (idx >= filesItemCount(w)) return TAP_NONE;
+            boolean parent = filesParentShown(w);
+            if (parent && idx == 0) {
+                navigate(w, parentPath(w.filesPath));
+                return TAP_NONE;
+            }
+            int ei = idx - (parent ? 1 : 0);
+            if (ei < 0 || ei >= w.files.size()) return TAP_NONE;
+            GuestFileService.Entry e = w.files.get(ei);
+            String child = joinPath(w.filesPath, e.name);
+            if (e.dir) navigate(w, child);
+            else openGuestFile(w, child, e);
+            return TAP_NONE;
+        }
+        if (w.app == APP_EDITOR) {
+            if (w.saveShown && px >= w.saveL && px <= w.saveR
+                    && py >= w.saveT && py <= w.saveB) {
+                saveGuestFile(w);
+                return TAP_NONE;
+            }
+            textFocus = w;
             return TAP_NONE;
         }
         if (w.app == APP_SETTINGS) {
@@ -624,6 +684,156 @@ final class DeskWindows {
         return TAP_NONE;
     }
 
+    // ---------------- 文件浏览：核心 rootfs / 手机共享目录 ----------------
+
+    private float fileBarH() { return 36f * d; }
+    private float fileCellH() { return 84f * d; }
+    private float filePadX() { return 14f * d; }
+
+    private static String joinPath(String base, String name) {
+        if (base == null || base.isEmpty() || "/".equals(base)) return "/" + name;
+        return base.endsWith("/") ? base + name : base + "/" + name;
+    }
+
+    private static String parentPath(String path) {
+        if (path == null || path.isEmpty() || "/".equals(path)) return "/";
+        int slash = path.lastIndexOf('/');
+        return slash <= 0 ? "/" : path.substring(0, slash);
+    }
+
+    private boolean filesParentShown(Win w) {
+        return w.filesPath != null && !"/".equals(w.filesPath);
+    }
+
+    private int filesItemCount(Win w) {
+        return w.files.size() + (filesParentShown(w) ? 1 : 0);
+    }
+
+    private String filePathLabel(String path) {
+        if (path == null || path.isEmpty() || "/root".equals(path)) return "主目录";
+        if ("/".equals(path)) return "根目录 /";
+        if (path.startsWith("/root/")) return "主目录" + path.substring(5);
+        if ("/mnt/phone".equals(path)) return "共享文件夹";
+        if (path.startsWith("/mnt/phone/")) return "共享文件夹" + path.substring(10);
+        if ("/sdcard".equals(path)) return "手机存储";
+        if (path.startsWith("/sdcard/")) return "手机存储" + path.substring(7);
+        return path;
+    }
+
+    private String fileTitleSuffix(String path) {
+        if (path == null || path.isEmpty() || "/root".equals(path)) return "主目录";
+        if ("/".equals(path)) return "根目录";
+        if ("/mnt/phone".equals(path)) return "共享文件夹";
+        if ("/sdcard".equals(path)) return "手机存储";
+        int slash = path.lastIndexOf('/');
+        String base = slash >= 0 ? path.substring(slash + 1) : path;
+        if (path.startsWith("/mnt/phone/")) return "共享文件夹 / " + base;
+        if (path.startsWith("/sdcard/")) return "手机存储 / " + base;
+        return base.isEmpty() ? "根目录" : base;
+    }
+
+    private void navigate(Win w, String path) {
+        if (w == null) return;
+        final String p = (path == null || path.isEmpty()) ? "/" : path;
+        w.filesPath = p;
+        w.filesLoading = true;
+        w.filesError = null;
+        w.scrollY = 0f;
+        w.maxScrollPx = 0f;
+        final long seq = ++w.filesReqSeq;
+        fileService.list(p, (rp, entries, error) -> host.runOnUi(() -> {
+            if (seq != w.filesReqSeq || !wins.contains(w)) return;
+            w.filesLoading = false;
+            if (error != null) {
+                w.filesError = error;
+                w.files = new ArrayList<>();
+            } else {
+                w.filesError = null;
+                ArrayList<GuestFileService.Entry> vis = new ArrayList<>();
+                if (entries != null) {
+                    for (GuestFileService.Entry e : entries) {
+                        if (e == null || e.name == null || e.name.isEmpty()) continue;
+                        if (e.name.startsWith(".")) continue;   // 默认隐藏点文件（.bashrc 等）
+                        vis.add(e);
+                    }
+                }
+                w.files = vis;
+                w.scrollY = 0f;
+            }
+            host.redraw();
+        }));
+        host.redraw();
+    }
+
+    private void openGuestFile(Win filesWin, String path, GuestFileService.Entry e) {
+        if (e.size > 512L * 1024) {
+            host.hint("文件太大（" + formatSize(e.size) + "），暂不打开");
+            return;
+        }
+        host.hint("正在打开 " + e.name + "…");
+        fileService.read(path, 262144, (rp, text, size, truncated, error) -> host.runOnUi(() -> {
+            if (!wins.contains(filesWin)) return;
+            if (error != null) {
+                host.hint("打开失败：" + error);
+                return;
+            }
+            if (text == null) {
+                host.hint("这是二进制文件，无法用文本编辑器打开");
+                return;
+            }
+            Win ed = open(APP_EDITOR);
+            ed.buf.setText(text);
+            ed.editorName = e.name;
+            ed.editorPath = path;
+            ed.scrollY = 0f;
+            ed.followCaret = true;
+            textFocus = ed;
+            host.hint("已打开 " + e.name + (truncated ? "（仅显示前 256 KB）" : ""));
+            host.redraw();
+        }));
+    }
+
+    private void saveGuestFile(Win w) {
+        if (w == null || w.editorPath == null || w.editorPath.isEmpty()) return;
+        final String path = w.editorPath;
+        final String content = w.buf.text();
+        host.hint("正在保存…");
+        fileService.write(path, content, (rp, ok, error) -> host.runOnUi(() -> {
+            if (!wins.contains(w)) return;
+            if (ok) {
+                int bytes = content.getBytes(StandardCharsets.UTF_8).length;
+                host.hint("已保存 " + w.editorName + "（" + formatSize(bytes) + "）");
+            } else {
+                host.hint("保存失败：" + (error == null ? "未知错误" : error));
+            }
+        }));
+    }
+
+    private static String formatSize(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1024L * 1024) {
+            double k = b / 1024.0;
+            return (k >= 100 ? String.format(java.util.Locale.US, "%.0f", k)
+                    : String.format(java.util.Locale.US, "%.1f", k)) + " KB";
+        }
+        return String.format(java.util.Locale.US, "%.1f", b / (1024.0 * 1024.0)) + " MB";
+    }
+
+    private static String fitText(Paint p, String s, float maxW) {
+        if (s == null) return "";
+        if (maxW <= 0 || s.isEmpty()) return "";
+        if (p.measureText(s) <= maxW) return s;
+        String ell = "…";
+        float ew = p.measureText(ell);
+        int lo = 0, hi = s.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >>> 1;
+            if (p.measureText(s, 0, mid) + ew <= maxW) lo = mid;
+            else hi = mid - 1;
+        }
+        return s.substring(0, lo) + ell;
+    }
+
     // ---------------- 绘制入口 ----------------
 
     void draw(Canvas c) {
@@ -633,8 +843,9 @@ final class DeskWindows {
     private String titleFor(Win w) {
         switch (w.app) {
             case APP_TERMINAL: return w.term == null ? "终端" : w.term.title();
-            case APP_EDITOR: return "文本编辑器 — 未命名";
-            case APP_FILES: return "文件 — 主目录";
+            case APP_EDITOR: return "文本编辑器 — "
+                    + (w.editorName == null || w.editorName.isEmpty() ? "未命名" : w.editorName);
+            case APP_FILES: return "文件 — " + fileTitleSuffix(w.filesPath);
             case APP_SETTINGS: return "设置";
             default: return "关于 AuraASL 桌面";
         }
@@ -1034,7 +1245,9 @@ final class DeskWindows {
         c.drawRect(x, y, x + ww, y + hh, u.f);
 
         boolean compact = hh < 130f * d;
-        float padX = 16f * d, padTop = (compact ? 5f : 12f) * d;
+        boolean hasSave = w.editorPath != null && !w.editorPath.isEmpty();
+        float padX = 16f * d;
+        float padTop = (hasSave ? (compact ? 30f : 38f) : (compact ? 5f : 12f)) * d;
         u.setText(u.t, (compact ? 12.5f : 14f) * d, 0xFF2E3436, false);
         float lineH = (compact ? 16f : 21f) * d;
         float maxW = ww - 2f * padX;
@@ -1099,6 +1312,26 @@ final class DeskWindows {
             c.drawText("在这里输入…", x + padX, baseline, u.t);
         }
 
+        // 从核心文件打开时：顶部文件名 + 右侧「保存」按钮
+        if (hasSave) {
+            float sw = 52f * d, sh = 24f * d;
+            float sl = x + ww - padX - sw, st = y + 8f * d;
+            w.saveL = sl;
+            w.saveT = st;
+            w.saveR = sl + sw;
+            w.saveB = st + sh;
+            w.saveShown = true;
+            u.fillRound(c, sl, st, sl + sw, st + sh, 8f * d, 0xFFE95420);
+            u.setText(u.t, 11.5f * d, 0xFFFFFFFF, true);
+            u.textC(c, "保存", sl + sw / 2f, st + sh / 2f, u.t);
+            u.setText(u.t, 11f * d, 0xFF7A8085, false);
+            float maxLabel = ww - 2f * padX - sw - 10f * d;
+            u.textL(c, fitText(u.t, w.editorPath, Math.max(20f * d, maxLabel)),
+                    x + padX, st + sh / 2f, u.t);
+        } else {
+            w.saveShown = false;
+        }
+
         // 光标
         float caretTop = y + padTop + caretLine * lineH - w.scrollY;
         if (caretTop + lineH > y && caretTop < y + hh) {
@@ -1119,44 +1352,105 @@ final class DeskWindows {
         c.drawRect(x, y, x + ww, y + hh, u.f);
 
         // 路径条
-        float barH = 36f * d;
+        float barH = fileBarH();
         u.f.setColor(0xFFF1F0ED);
         c.drawRect(x, y, x + ww, y + barH, u.f);
         u.f.setColor(0xFFE2E0DC);
         c.drawRect(x, y + barH - 1f * d, x + ww, y + barH, u.f);
-        u.setText(u.t, 13f * d, 0xFF2E3436, true);
-        u.textL(c, "主目录", x + 16f * d, y + barH / 2f, u.t);
+
+        String right = w.filesLoading ? "读取中…"
+                : (w.filesError != null ? "读取失败" : w.files.size() + " 个项目");
         u.setText(u.t, 11f * d, 0xFF8A8F94, false);
-        u.textR(c, "7 个项目", x + ww - 16f * d, y + barH / 2f, u.t);
+        u.textR(c, right, x + ww - 14f * d, y + barH / 2f, u.t);
+        float labelMax = ww - 28f * d - u.t.measureText(right) - 12f * d;
+        u.setText(u.t, 13f * d, 0xFF2E3436, true);
+        u.textL(c, fitText(u.t, filePathLabel(w.filesPath), Math.max(24f * d, labelMax)),
+                x + 14f * d, y + barH / 2f, u.t);
 
         // 网格
-        float padX = 14f * d;
-        float cellW = (ww - 2f * padX) / 4f;
-        float cellH = 80f * d;
-        int rows = (FILE_ITEMS.length + 3) / 4;
-        float contentH = 8f * d + rows * cellH;
-        w.maxScrollPx = Math.max(0f, contentH - (hh - barH));
+        float padX = filePadX();
+        float cellW = (ww - 2f * padX) / FILE_COLS;
+        float cellH = fileCellH();
+        boolean parent = filesParentShown(w);
+        int count = filesItemCount(w);
+        int rows = (count + FILE_COLS - 1) / FILE_COLS;
+        float contentH = 8f * d + rows * cellH + 6f * d;
+        float viewH = Math.max(0f, hh - barH);
+        w.maxScrollPx = Math.max(0f, contentH - viewH);
         w.scrollY = Ui.clamp(w.scrollY, 0f, w.maxScrollPx);
         float gy0 = y + barH + 8f * d - w.scrollY;
 
         c.save();
         c.clipRect(x, y + barH, x + ww, y + hh);
-        for (int i = 0; i < FILE_ITEMS.length; i++) {
-            int col = i % 4, row = i / 4;
-            float cx = x + padX + col * cellW + cellW / 2f;
-            float cy = gy0 + row * cellH + cellH / 2f;
-            float top = gy0 + row * cellH;
-            if (w.filesSel == i) {
-                u.fillRound(c, x + padX + col * cellW + 3f * d, top + 2f * d,
-                        x + padX + (col + 1) * cellW - 3f * d, top + cellH - 2f * d, 10f * d, 0x22E95420);
-                u.strokeRound(c, x + padX + col * cellW + 3f * d, top + 2f * d,
-                        x + padX + (col + 1) * cellW - 3f * d, top + cellH - 2f * d, 10f * d, 1.5f * d, 0x99E95420);
+
+        if (w.filesError != null) {
+            drawFilesMessage(c, x, y + barH, ww, hh - barH, w.filesError, "点按重试", 0xFFB3261E);
+        } else if (w.filesLoading && w.files.isEmpty()) {
+            drawFilesMessage(c, x, y + barH, ww, hh - barH, "正在读取核心目录…", null, 0xFF8A8F94);
+        } else if (count == 0) {
+            drawFilesMessage(c, x, y + barH, ww, hh - barH, "此文件夹为空", null, 0xFF8A8F94);
+        } else {
+            for (int i = 0; i < count; i++) {
+                int col = i % FILE_COLS, row = i / FILE_COLS;
+                float top = gy0 + row * cellH;
+                if (top + cellH < y + barH || top > y + hh) continue;
+                float cx = x + padX + col * cellW + cellW / 2f;
+                boolean isParent = parent && i == 0;
+                String name;
+                boolean dir;
+                long size = 0;
+                if (isParent) {
+                    name = "上一级";
+                    dir = true;
+                } else {
+                    GuestFileService.Entry e = w.files.get(i - (parent ? 1 : 0));
+                    name = e.name;
+                    dir = e.dir;
+                    size = e.size;
+                }
+                if (isParent) {
+                    u.fillRound(c, cx - 24f * d, top + 3f * d, cx + 24f * d, top + cellH - 4f * d,
+                            10f * d, 0x0FE95420);
+                }
+                float iy = top + 27f * d;
+                if (dir) Icons.folder(c, u, cx, iy, 26f * d);
+                else Icons.doc(c, u, cx, iy, 26f * d);
+                if (isParent) {
+                    u.s.setStyle(Paint.Style.STROKE);
+                    u.s.setStrokeWidth(2f * d);
+                    u.s.setColor(0xFFE95420);
+                    c.drawLine(cx, iy + 5f * d, cx, iy - 6f * d, u.s);
+                    c.drawLine(cx - 5f * d, iy - 1f * d, cx, iy - 6f * d, u.s);
+                    c.drawLine(cx + 5f * d, iy - 1f * d, cx, iy - 6f * d, u.s);
+                }
+                u.setText(u.t, 11.5f * d, 0xFF33383D, false);
+                u.textC(c, fitText(u.t, name, cellW - 10f * d), cx, top + 59f * d, u.t);
+                if (!dir && !isParent) {
+                    u.setText(u.t, 9.5f * d, 0xFF8A8F94, false);
+                    u.textC(c, formatSize(size), cx, top + 74f * d, u.t);
+                }
             }
-            Icons.folder(c, u, cx, cy - 10f * d, 32f * d);
-            u.setText(u.t, 11.5f * d, 0xFF33383D, false);
-            u.textC(c, FILE_ITEMS[i], cx, cy + 22f * d, u.t);
         }
         c.restore();
+    }
+
+    private void drawFilesMessage(Canvas c, float x, float y, float ww, float hh,
+                                  String msg, String sub, int color) {
+        Ui u = ui;
+        u.setText(u.t, 12.5f * d, color, false);
+        ArrayList<String> lines = new ArrayList<>();
+        wrap(u.t, msg == null ? "" : msg, Math.max(40f * d, ww - 32f * d), lines);
+        float lh = 18f * d;
+        float total = lines.size() * lh + (sub != null ? 22f * d : 0f);
+        float ly = y + Math.max(12f * d, (hh - total) / 2f);
+        for (String line : lines) {
+            u.textC(c, line, x + ww / 2f, ly + lh / 2f, u.t);
+            ly += lh;
+        }
+        if (sub != null) {
+            u.setText(u.t, 11f * d, 0xFFE95420, false);
+            u.textC(c, sub, x + ww / 2f, ly + 10f * d, u.t);
+        }
     }
 
     // ---------------- 设置 ----------------
@@ -1167,7 +1461,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.2 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.3 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {
@@ -1219,13 +1513,13 @@ final class DeskWindows {
         u.setText(u.t, 18f * d, 0xFF2E3436, true);
         u.textC(c, "AuraASL 桌面", cx, y + 78f * d, u.t);
         u.setText(u.t, 11.5f * d, 0xFF6E7478, false);
-        u.textC(c, "版本 1.2 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
+        u.textC(c, "版本 1.3 · Ubuntu 风格图形桌面（横屏）", cx, y + 98f * d, u.t);
 
         String[] info = {
                 "包名　com.AuraASL.desktop",
-                "终端　连接 AuraASL 核心 PTY（真实 bash）",
+                "终端　连接核心 PTY（真实 bash）",
+                "文件　核心 rootfs + 手机共享文件夹",
                 "交互　直接触控 · 长按选词复制 · 双指滚轮",
-                "实现　纯 Canvas 自绘，零 UI 三方库",
         };
         u.setText(u.t, 11.5f * d, 0xFF4F555A, false);
         for (int i = 0; i < info.length; i++) {

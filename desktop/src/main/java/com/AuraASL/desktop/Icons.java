@@ -35,6 +35,50 @@ final class Icons {
                 r * 0.55f, r * 0.55f, u.f);
     }
 
+    /** 文件图标：浅色折角文档（带描边，白底上也清晰）+ 灰色文字线 */
+    static void doc(Canvas c, Ui u, float cx, float cy, float size) {
+        float w = size * 0.78f, h = size * 1.02f, r = size * 0.1f;
+        float l = cx - w / 2f, tp = cy - h / 2f;
+        float fold = w * 0.32f;
+        Path p = u.path;
+        p.reset();
+        p.moveTo(l + r, tp);
+        p.lineTo(l + w - fold, tp);
+        p.lineTo(l + w, tp + fold);
+        p.lineTo(l + w, tp + h - r);
+        p.quadTo(l + w, tp + h, l + w - r, tp + h);
+        p.lineTo(l + r, tp + h);
+        p.quadTo(l, tp + h, l, tp + h - r);
+        p.lineTo(l, tp + r);
+        p.quadTo(l, tp, l + r, tp);
+        p.close();
+        u.f.setStyle(Paint.Style.FILL);
+        u.f.setColor(0xFFF1EDE4);
+        c.drawPath(p, u.f);
+        u.s.setStyle(Paint.Style.STROKE);
+        u.s.setStrokeWidth(Math.max(1.2f, size * 0.065f));
+        u.s.setColor(0xFFB9B2A4);
+        c.drawPath(p, u.s);
+        // 折角
+        u.f.setColor(0xFFD9D2C4);
+        p.reset();
+        p.moveTo(l + w - fold, tp);
+        p.lineTo(l + w, tp + fold);
+        p.lineTo(l + w - fold, tp + fold);
+        p.close();
+        c.drawPath(p, u.f);
+        u.f.setColor(Ui.ORANGE);
+        c.drawRoundRect(l + w * 0.20f, tp + h * 0.18f, l + w * 0.62f, tp + h * 0.27f,
+                size * 0.04f, size * 0.04f, u.f);
+        u.s.setStyle(Paint.Style.STROKE);
+        u.s.setStrokeWidth(Math.max(1f, size * 0.045f));
+        u.s.setColor(0xFF8E8A82);
+        float lx0 = l + w * 0.20f, lx1 = l + w * 0.80f;
+        c.drawLine(lx0, tp + h * 0.52f, lx1, tp + h * 0.52f, u.s);
+        c.drawLine(lx0, tp + h * 0.66f, lx1, tp + h * 0.66f, u.s);
+        c.drawLine(lx0, tp + h * 0.80f, l + w * 0.62f, tp + h * 0.80f, u.s);
+    }
+
     static void terminal(Canvas c, Ui u, float cx, float cy, float size) {
         float half = size * 0.5f, r = size * 0.22f;
         u.f.setStyle(Paint.Style.FILL);

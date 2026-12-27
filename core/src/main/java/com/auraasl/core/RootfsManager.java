@@ -608,6 +608,40 @@ public final class RootfsManager {
             new File(rootfsDir, "sdcard").mkdirs();
         } catch (Throwable ignored) {
         }
+        ensureGuestHomeSkeleton();
+    }
+
+    /**
+     * 给 rootfs 的 /root 准备标准桌面目录（桌面「文件」应用打开主目录时能直接看到）：
+     * Desktop / Documents / Downloads / Music / Pictures / Videos 和回收站目录。
+     * 手机共享文件夹（内部存储/AuraASL）由桌面文件的 GuestFiles 以虚拟条目
+     * 「共享文件夹」提供（guest 内核不会二次翻译符号链接，所以不往 rootfs 放链接）。
+     * 已存在的东西一律不动；失败静默忽略，不影响会话启动。
+     */
+    private void ensureGuestHomeSkeleton() {
+        File home = new File(rootfsDir, "root");
+        if (!home.isDirectory()) return;
+        String[] dirs = {
+                "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos",
+                ".local/share/Trash/files"
+        };
+        for (String d : dirs) {
+            try {
+                File f = new File(home, d);
+                if (!f.isDirectory()) f.mkdirs();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 桌面「文件」应用每次列目录前调用：老 rootfs 也补上标准家目录与共享文件夹链接 */
+    public synchronized void ensureGuestHomeDirs() {
+        if (!rootfsDir.isDirectory()) return;
+        try {
+            SharedFolders.ensureShareDir(ctx);
+        } catch (Throwable ignored) {
+        }
+        ensureGuestShareMountpoints();
     }
 
     /** 每次开会话前调用：有权限就顺手把手机侧 AuraASL 文件夹建好 */

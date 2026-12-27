@@ -24,6 +24,11 @@ public class View {
     public void postInvalidate() {}
     public boolean performHapticFeedback(int effect) { return false; }
 
+    public boolean post(Runnable r) {
+        if (r != null) r.run();
+        return true;
+    }
+
     public boolean postDelayed(Runnable r, long delayMs) {
         Pending p = new Pending();
         p.r = r;

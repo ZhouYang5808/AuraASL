@@ -2,13 +2,26 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.33**（versionCode 33）；图形桌面 **AuraASL 桌面 1.2**（包名 `com.AuraASL.desktop`，1.36 图形化第三步，versionCode 3）
+- 最新版本：核心 / 终端 **1.33**（versionCode 33）；图形桌面 **AuraASL 桌面 1.3**（包名 `com.AuraASL.desktop`，1.37 图形化第四步，versionCode 4）
 - 核心 / 终端构建串：`AuraASL/1.33 (built Dec 26 2026 23:01:20)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.37 — 2026-12-27（图形化 · 第四步：AuraASL 桌面 1.3 文件应用接入核心 rootfs）
+
+**桌面「文件」不再是写死的假目录：直接浏览 AuraASL 核心的 Ubuntu rootfs 家目录、子目录与手机共享文件夹，点文本文件进编辑器打开、改完保存写回 rootfs。**
+
+- **核心新增文件接口（IAuraCore 末尾追加，三个模块 AIDL 同步一致）**：`listGuestDir(path)` / `readGuestFile(path, maxBytes)` / `writeGuestFile(path, text)`，在核心进程里直接读写 rootfs，以简单行协议返回（自动转义文件名、区分文本 / 二进制、标记截断）；无权限或未安装 rootfs 返回可读错误。
+- **安全边界（core 的 `GuestFiles`）**：访客路径先词法归一化并拒绝 NUL；再经 `getCanonicalPath` 做 chroot 式包含检查，绝对符号链接逃出 rootfs 一律拒绝；`/mnt/phone`、`/sdcard` 与 native `path.c` 一致映射到手机「内部存储/AuraASL」和整个内部存储；写文件限制 1 MB、读文本最多 512 KB。
+- **主目录骨架**：`RootfsManager` 在运行期自动给 `/root` 补齐 `Desktop / Documents / Downloads / Music / Pictures / Videos` 与 `.local/share/Trash/files`（已存在不动）；桌面「文件」主目录还会显示虚拟条目「共享文件夹」→ `/mnt/phone`（不往 rootfs 放符号链接，避免 guest 内核不二次翻译链接导致终端里看到空目录）；老 rootfs 首次打开文件也会补上。
+- **桌面文件窗口（纯 Canvas 自绘，复用现有触控 / 双指滚轮）**：路径条显示「主目录 / 子路径 / 共享文件夹 / 根目录」与项目数（读取中 / 读取失败）；4 列网格展示真实条目（文件夹 / 折角文档图标 + 文件名 + 大小，名称过长省略、隐藏点文件），有「上一级」和目录滚动条；点文件夹进入、点路径条或按返回键回上一级（最终可浏览到 `/` 的 bin/boot/etc/usr…）、读取失败点按重试。
+- **打开与保存文本**：点文本文件（≤ 512 KB）读入内置文本编辑器，标题与顶部显示文件名 / 路径，右上角「保存」按钮调 `writeGuestFile` 写回 rootfs 并提示「已保存 文件名（大小）」；二进制文件、超大文件给出轻提示。
+- **异步与生命周期**：`CoreFileService` 绑定核心 AIDL，连接前请求排队、单后台线程执行 Binder 调用、8 秒连接超时、回调切回界面线程（`Host.runOnUi`）；关闭文件窗口丢弃过期回调，退出桌面解绑并停止线程；预览用内存假实现 `FakeFileService`，核心侧逻辑另有宿主 JVM 测试。
+- **版本与产物**：桌面 **1.3**（versionCode 4，包名不变 `com.AuraASL.desktop`），核心 / 终端仍为 1.33（核心 APK 含新 AIDL 方法，需一并覆盖安装）；三个 APK 同签名（`9a3c4075…07252c`）；`dist/auraasl-desktop-1.3.apk` 约 86 KB，`dist/auraasl-core.apk` 同步更新。
+- **测试**：`DesktopCoreTest` 新增 `TextBuffer.setText`、`GuestFileProto` 行协议解析（目录 / 转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果）；新增 `tools/guestfiles-test/` 宿主 JVM 直接验证 `GuestFiles`（主目录骨架、共享文件夹映射、/sdcard、越界符号链接拒绝、读写、截断、二进制、NUL）；`tools/desktoppreview/` 新增 6 张效果图（主目录、Downloads、打开 notes.txt、保存提示、共享文件夹、根文件系统），`dist/desktop-preview/` 同步 25 张。
 
 ## 1.36 — 2026-12-27（图形化 · 第三步：AuraASL 桌面 1.2 终端长按选词 / 复制）
 

@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.33 · 桌面 1.2**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 / 终端 1.33 · 桌面 1.3**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,26 +15,26 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.33；桌面是独立应用 1.2，可单独安装，终端功能需核心已安装 rootfs）：
+从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.33；桌面是独立应用 1.3，可单独安装，终端 / 文件功能需核心已安装 rootfs）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
 | `auraasl-core-1.33.apk` | AuraASL 核心 | `com.auraasl.core` |
 | `auraasl-shell-1.33.apk` | AuraASL 终端 | `com.auraasl.shell` |
-| `auraasl-desktop-1.2.apk` | AuraASL 桌面（图形化第三步，终端接核心 + 长按选词复制） | `com.AuraASL.desktop` |
+| `auraasl-desktop-1.3.apk` | AuraASL 桌面（图形化第四步，终端接核心 + 长按选词复制 + 文件浏览核心 rootfs） | `com.AuraASL.desktop` |
 
 三个 APK 使用同一签名（核心与终端需同时安装，桌面可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
 adb install -r auraasl-core-1.33.apk
 adb install -r auraasl-shell-1.33.apk
-adb install -r auraasl-desktop-1.2.apk   # 可选：图形桌面（与核心同签名）
+adb install -r auraasl-desktop-1.3.apk   # 可选：图形桌面（与核心同签名）
 ```
 
 ### 三步开始
@@ -44,22 +44,24 @@ adb install -r auraasl-desktop-1.2.apk   # 可选：图形桌面（与核心同�
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
 
-### AuraASL 桌面 1.2（图形化第三步）
+### AuraASL 桌面 1.3（图形化第四步）
 
-打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用）：
+打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口与文件窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用；文件浏览读写的也是核心里的真实 rootfs）：
 
 - **直接触控（不显示鼠标指针）**：单指轻点 = 左键（点 Dock 开应用、点桌面图标、点窗口 × 关闭、点文件网格 / 设置开关）；单指按住窗口标题栏拖动 = 移动窗口。
 - **长按拖动图标**：按住桌面图标约 0.4 秒拿起（图标放大浮起 + 轻震），拖动摆放位置，松手记住（SharedPreferences 持久化，限制在 Dock 右侧桌面区域内）。
 - **双指滚轮**：两根手指在屏幕上同时上下滑动 = 鼠标滚轮，滚动最上层窗口的内容（终端历史输出、文本编辑器、文件网格）；滚动条会随位置移动，新输出 / 输入自动回到底部跟随。
 - **右上角「键盘」按钮**：按下后左右两侧滑出两块**半透明分体键盘**（左：Esc/Tab/Ctrl、QWERT、ASDFG、Shift+ZXCVB、空格；右：Del + 方向键、YUIOP、HJKL;、NM,./、退格 + 回车），左右手可同时按；按钮变橙色「收起」，再点一次收起回到触控桌面。
 - **键盘展开时自动让位**：当前窗口会自动顶到键盘上方的可见条带里，收起后恢复原来位置和大小，边打字边能看到输出。
-- **内置应用**（左侧 Dock）：文件（目录网格）、终端（真实 PTY）、文本编辑器（可输入）、设置、关于；点「活动」或 Dock 最下面的九宫格进入应用概览。
+- **内置应用**（左侧 Dock）：文件（核心 rootfs 真实目录）、终端（真实 PTY）、文本编辑器（可输入 / 保存文件）、设置、关于；点「活动」或 Dock 最下面的九宫格进入应用概览。
 - **终端直连核心 PTY（1.1）**：每个终端窗口绑定核心后开一个独立 bash 会话（与「AuraASL 终端」同一协议），直接显示真实 Ubuntu 输出：**256 色 / 粗体 / 下划线 / 反显、备用屏（vim / htop / apt）、UTF-8、3000 行回滚**；分体键盘的字符、回车、退格、Tab、Del、方向键、Esc、Ctrl+字母（Ctrl+C / Ctrl+L / Ctrl+D…）全部发给 PTY；键盘展开窗口变矮时自动 `TIOCSWINSZ` 同步列行数，排版不乱。
 - **终端回滚与提示**：双指上下滑按行翻阅历史输出，打字自动回到底部；关闭窗口 / 退出桌面会结束会话；未安装核心或 rootfs 未就绪时终端窗口内直接显示原因。
 - **终端长按选择文本（1.2）**：在终端内容区长按约 0.42 秒（轻震）选中按点所在的词（点在空白选中单格），不松手拖动可跨行扩展 / 反向选择；松手保留橙色高亮选区并浮出「复制 / 全选 / 取消」操作条：复制写入系统剪贴板并提示「已复制 N 个字符」，全选整段（含回滚历史），取消 / 点别处 / 返回键清除选区。选区按文档行列锚定，滚轮回滚、新输出刷新与键盘改变行数都不会跑偏。
-- **返回键逐层退出**：概览 → 选区 → 键盘 → 最上层窗口 → 退出桌面。
+- **文件浏览核心 rootfs（1.3）**：点 Dock「文件」打开**主目录 `/root`**，4 列网格展示真实条目（文件夹 / 折角文档图标 + 名称 + 大小，隐藏 `.bashrc` 等点文件）：`Desktop / Documents / Downloads / Music / Pictures / Videos` 由核心在 rootfs 里自动补建，另有虚拟入口「共享文件夹」（→ 手机 `内部存储/AuraASL`，Linux 里即 `/mnt/phone`）；点文件夹进入、点路径条或「上一级」回上级（按返回键也能回上一级，最终可看到 `/` 的 bin/boot/etc/usr…）；双指滚轮滚动网格，路径条右侧显示项目数；读取失败显示原因并可点按重试。
+- **打开与保存文本（1.3）**：点文本文件（≤ 512 KB，最多读取 256 KB）在内置文本编辑器打开，编辑器标题与顶部显示文件名 / 路径，右上角橙色「保存」按钮写回 rootfs 并提示「已保存 文件名（大小）」；二进制文件或过大文件给出轻提示。终端里 `cd ~/Downloads && echo hi > a.txt` 新建的文件，在文件窗口点一下就能看到并打开。
+- **返回键逐层退出**：概览 → 选区 → 键盘 → 文件窗口上一级 → 最上层窗口 → 退出桌面。
 
-`dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图（共 19 张）：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器、长按拖图标、双指滚轮滚动、长按选词 / 拖动扩展 / 复制 / 全选 / 取消选区等。
+`dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图（共 25 张）：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器、长按拖图标、双指滚轮滚动、长按选词 / 拖动扩展 / 复制 / 全选 / 取消选区、文件主目录 / Downloads / 打开文本 / 保存 / 共享文件夹 / 根文件系统等。
 
 ### 手机共享文件夹
 
@@ -150,8 +152,9 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `core/src/test/test_elf.c`：exec 计划构建测试（一次 open 探测、字符串池一次写入、脚本嵌套 ld.so、超长 argv 回退）
 - `core/src/test/bench_layers.c`：分层基准（读串、线程状态查找、exec argv 批量读写，仅打印）
 - `tools/termtest/.../SnapshotTest.java`：终端快照与回滚定位（纯 JVM）
-- `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界，纯 JVM）
-- `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层（含剪贴板桩）直接驱动真实的 `DesktopView`（终端用内存桩 `FakeTerminalBackend` 输出彩色内容），逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out` 并打印复制的剪贴板文本，没有真机也能核对界面与长按选词 / 复制逻辑
+- `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲（含打开文件 `setText`）、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界）、核心文件协议解析（转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果，纯 JVM）
+- `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层（含剪贴板桩）直接驱动真实的 `DesktopView`（终端用内存桩 `FakeTerminalBackend` 输出彩色内容，文件用内存桩 `FakeFileService` 模拟核心家目录 / 子目录 / 共享文件夹），逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out` 并打印复制的剪贴板文本与保存的文件路径，没有真机也能核对界面、长按选词 / 复制与文件浏览逻辑
+- `tools/guestfiles-test/`：宿主 JVM 直接跑核心 `GuestFiles`（主目录骨架 / 共享文件夹与 `/sdcard` 映射 / 越界符号链接拒绝 / 读截断 / 二进制 / 写文件）
 - `tools/check_syscalls.py`：用 NDK 头文件核对翻译表，防止系统调用号冲突
 
 也可以直接用 Android Studio 打开仓库根目录（Gradle 8.9 + AGP 8.5.2）。
@@ -207,7 +210,8 @@ core/                                  AuraASL 核心 APK
   src/main/aidl/com/auraasl/core/      IAuraCore / IPrepareCallback / SessionHandle
   src/main/java/com/auraasl/core/
     CoreService.java                   前台服务 + AIDL 实现
-    RootfsManager.java                 下载 / 解包 / 补丁 / 运行期伪文件 / 共享目录
+    RootfsManager.java                 下载 / 解包 / 补丁 / 运行期伪文件 / 共享目录 / 家目录骨架
+    GuestFiles.java                    桌面文件接口实现：rootfs / 共享目录列目录、读写文本（路径越界保护）
     SharedFolders.java                 内部存储/AuraASL 共享目录管理
     TarExtractor.java                  流式 tar 解包（检查结束块）
     LegacyImporter.java                旧版 WSL1 环境迁移与补全
@@ -233,11 +237,14 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-desktop/                               AuraASL 桌面 APK（1.2：1.36 终端长按选词 / 复制）
+desktop/                               AuraASL 桌面 APK（1.3：1.37 文件应用接入核心 rootfs）
   src/main/java/com/AuraASL/desktop/
     DesktopActivity.java               横屏全屏沉浸入口 + 返回键逐层退出 + 退出时关闭会话
     DesktopView.java                   桌面总装：顶栏 / Dock / 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动
-    DeskWindows.java                   窗口管理与内置应用（文件 / 真实终端 / 文本编辑器 / 设置 / 关于）+ 终端文本选择与复制浮条
+    DeskWindows.java                   窗口管理与内置应用（真实文件浏览 / 真实终端 / 文本编辑器并保存 / 设置 / 关于）+ 终端文本选择与复制浮条
+    GuestFileService.java              文件数据接口（列目录 / 读文本 / 写文本，核心与预览桩共用）
+    GuestFileProto.java                核心文件行协议解析（纯 Java，可单测）
+    CoreFileService.java               绑定 AuraASL 核心的异步文件服务（排队 / 超时 / 后台线程）
     TerminalSession.java               终端窗口会话：模拟器 + 尺寸/输入/回滚/状态（纯 Java，可单测）
     TerminalEmulator.java              xterm 子集模拟器（256 色 / 备用屏 / 回滚 / 文本选择文档行读取）
     TerminalBackend.java               终端后端接口（核心 PTY / 预览桩）

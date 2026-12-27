@@ -143,6 +143,15 @@ if command -v javac >/dev/null 2>&1; then
         desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java
   java -cp /tmp/auraasl_desktoptest com.AuraASL.desktop.DesktopCoreTest
 
+  # 核心文件接口（GuestFiles）：rootfs / 共享文件夹映射 / 越界保护 / 读写，宿主 JVM 直接跑
+  rm -rf /tmp/auraasl_guestftest && mkdir -p /tmp/auraasl_guestftest
+  javac -encoding UTF-8 -d /tmp/auraasl_guestftest \
+        -sourcepath "tools/desktoppreview/src:core/src/main/java:tools/guestfiles-test/src" \
+        tools/guestfiles-test/src/com/auraasl/core/SharedFolders.java \
+        tools/guestfiles-test/src/com/auraasl/core/GuestFilesHostTest.java \
+        core/src/main/java/com/auraasl/core/GuestFiles.java
+  java -cp /tmp/auraasl_guestftest com.auraasl.core.GuestFilesHostTest
+
   # 宿主端“截图机”：用最小 Android Canvas 兼容层直接跑真实 DesktopView，
   # 输出桌面 / 终端 / 分体键盘等状态图，核对布局（没有真机也能看效果）
   rm -rf /tmp/auraasl_deskprev && mkdir -p /tmp/auraasl_deskprev/classes /tmp/auraasl_deskprev/out
@@ -152,6 +161,7 @@ if command -v javac >/dev/null 2>&1; then
         "$DSRC/com/auraasl/preview/PreviewMain.java" \
         "$DMAIN/KeyboardLayout.java" "$DMAIN/TextBuffer.java" \
         "$DMAIN/TerminalEmulator.java" "$DMAIN/TerminalBackend.java" "$DMAIN/TerminalSession.java" \
+        "$DMAIN/GuestFileService.java" "$DMAIN/GuestFileProto.java" \
         "$DMAIN/Ui.java" "$DMAIN/Icons.java" "$DMAIN/Wallpaper.java" \
         "$DMAIN/SplitKeyboard.java" "$DMAIN/DeskWindows.java" "$DMAIN/DesktopView.java"
   java -Djava.awt.headless=true -cp /tmp/auraasl_deskprev/classes \

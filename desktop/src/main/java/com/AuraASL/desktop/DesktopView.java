@@ -54,6 +54,7 @@ public final class DesktopView extends View {
     private final SplitKeyboard kb;
     private final DeskWindows wins;
     private final TerminalBackend.Factory terminalFactory;
+    private final GuestFileService fileService;
 
     private Bitmap wallpaper;
     private float W, H, topBarH;
@@ -129,9 +130,11 @@ public final class DesktopView extends View {
         }
     };
 
-    public DesktopView(Context ctx, TerminalBackend.Factory terminalFactory) {
+    public DesktopView(Context ctx, TerminalBackend.Factory terminalFactory,
+                       GuestFileService.Factory fileFactory) {
         super(ctx);
         this.terminalFactory = terminalFactory;
+        this.fileService = fileFactory.create();
         d = getResources().getDisplayMetrics().density;
         ui = new Ui(d);
         topBarH = 38f * d;
@@ -169,7 +172,11 @@ public final class DesktopView extends View {
                 showHint("已复制 " + text.length() + " 个字符");
             }
             @Override public void hint(String text) { showHint(text); }
-        }, terminalFactory);
+            @Override public void runOnUi(Runnable r) {
+                if (r == null) return;
+                if (!DesktopView.this.post(r)) r.run();
+            }
+        }, terminalFactory, fileService);
 
         setFocusable(true);
         setClickable(true);
@@ -690,12 +697,13 @@ public final class DesktopView extends View {
         invalidate();
     }
 
-    /** 退出桌面时调用：关掉所有终端会话，释放核心 PTY */
+    /** 退出桌面时调用：关掉所有终端会话，释放核心 PTY / 文件服务绑定 */
     void shutdown() {
         wins.shutdown();
+        fileService.shutdown();
     }
 
-    /** 返回键：先关概览 → 收键盘 → 关最上层窗口；都没有返回 false（交给 Activity 退出） */
+    /** 返回键：先关概览 → 收键盘 → 文件窗口返回上一级目录 → 关最上层窗口；都没有返回 false */
     boolean handleBack() {
         if (overviewOpen) {
             overviewOpen = false;
@@ -710,6 +718,10 @@ public final class DesktopView extends View {
         if (kb.isOpen()) {
             kb.setOpen(false);
             wins.restoreFitted();
+            invalidate();
+            return true;
+        }
+        if (wins.filesBack()) {
             invalidate();
             return true;
         }

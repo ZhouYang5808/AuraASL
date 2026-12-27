@@ -44,4 +44,11 @@ public final class TextBuffer {
         sb.setLength(0);
         caret = 0;
     }
+
+    /** 载入整段文本（打开文件用）：光标回到开头 */
+    public void setText(String s) {
+        sb.setLength(0);
+        caret = 0;
+        if (s != null) sb.append(s);
+    }
 }
