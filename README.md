@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.34 · 桌面 1.7 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 / 终端 1.34 · 桌面 1.8 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,20 +15,20 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）；1.8 起内嵌浏览器**默认按电脑网页加载**——WebView 改用桌面 Linux Chrome 的 User-Agent（保留内核 Chrome 版本）并配合宽视口 / 整页缩放，不再被站点识别成手机而返回手机版网页
 - **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效。1.41 起（浏览器 1.1）内置 **WebExtensions 兼容层**：安装 `.zip / .crx / .xpi` 扩展包，隔离世界注入内容脚本、隐藏后台 WebView 承载 background / service worker，`chrome.*`（`browser.*`）基础 API，并把扩展 `declarativeNetRequest` 规则接入本地代理与 HTTPS 改写
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.7，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
+从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.8，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
 | `auraasl-core-1.34.apk` | AuraASL 核心（含显示服务与窗口协议） | `com.auraasl.core` |
 | `auraasl-shell-1.34.apk` | AuraASL 终端 | `com.auraasl.shell` |
-| `auraasl-desktop-1.7.apk` | AuraASL 桌面（图形化第八步，桌面内嵌 Chrome 风格浏览器窗口 + Dock / 概览 + 显示服务外部窗口 + 64 键完整分体键盘） | `com.AuraASL.desktop` |
+| `auraasl-desktop-1.8.apk` | AuraASL 桌面（图形化第九步，内嵌浏览器默认电脑网页 + Chrome 风格窗口 + Dock / 概览 + 显示服务外部窗口 + 64 键完整分体键盘） | `com.AuraASL.desktop` |
 | `auraasl-browser-1.1.apk` | AuraASL 浏览器（1.41：本地代理 + WebView 响应改写 + 扩展兼容层；安卓独立 UI，仅测试用，桌面 1.7 已内置同一内核） | `com.AuraASL.browser` |
 
 四个 APK 使用同一签名（核心与终端需同时安装，桌面 / 浏览器可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
@@ -36,7 +36,7 @@
 ```bash
 adb install -r auraasl-core-1.34.apk
 adb install -r auraasl-shell-1.34.apk
-adb install -r auraasl-desktop-1.7.apk   # 可选：图形桌面（与核心同签名，已内置浏览器）
+adb install -r auraasl-desktop-1.8.apk   # 可选：图形桌面（与核心同签名，已内置浏览器）
 adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器（仅安卓独立测试用）
 ```
 
@@ -47,7 +47,7 @@ adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器（仅安卓�
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
 
-### AuraASL 桌面 1.7（图形化第八步：内嵌 Chrome 风格浏览器窗口）
+### AuraASL 桌面 1.8（图形化第九步：内嵌 Chrome 风格浏览器窗口，默认电脑网页）
 
 打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口与文件窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用；文件浏览读写的也是核心里的真实 rootfs）：
 
@@ -75,6 +75,7 @@ adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器（仅安卓�
 - **Chrome 风格顶栏**：深色配色。最上面是标签栏（标签带站点色块和标题，可点按切换、点 `×` 关闭，最多 6 个标签，`+` 新建）；右侧是最小化 / 最大化（还原）/ 关闭三键；下面是工具栏：后退、前进、刷新（加载中变停止）、圆角地址栏（锁形站点图标、占位「搜索或输入网址」）、拼图扩展按钮（有启用的扩展时带蓝点）、`⋮` 菜单（新建标签页 / 主页 / 扩展管理 / 规则编辑 / 关闭窗口）；窗口宽度不足或高度变矮时自动切**紧凑顶栏**（高度小约 9dp）。
 - **多标签与导航**：每个标签一个独立 WebView；切换标签时旧标签暂停并隐藏、新标签恢复；关闭最后一个标签即关闭窗口；点链接 / 地址栏输入在标签内跳转，内置起始页的搜索框与 Bing / example.com / httpbin / 扩展 / 规则快捷块可点。
 - **地址栏与分体键盘**：点地址栏进入编辑态（蓝色描边，全选当前网址），**桌面分体键盘自动展开**，字符与退格 / 删除 / 左右 / Home / End / 回车 / Esc 都直接编辑地址；`Ctrl+L` 聚焦地址栏、`Ctrl+R` 刷新、`Ctrl+T` 新标签、`Ctrl+W` 关标签、`Ctrl+A / C / X / V` 全选 / 复制 / 剪切 / 粘贴；回车用 `BrowserUrl.normalize` 归一化（自动补 `https://`、含空格或无点号转必应搜索、保留 `http://` 与内置页），提交后键盘收起。
+- **电脑网页（1.8）**：每个标签的 WebView 默认 UA 由手机版（`Linux; Android … Mobile Safari`）换成桌面 Linux Chrome UA（`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<内核版本> Safari/537.36`，Chrome 版本号取自 `WebSettings.getDefaultUserAgent`，解析失败回退 `120.0.0.0`），并保持宽视口 + 整页缩放（约 980px 电脑版布局等比缩进窗口），站点按电脑网页返回与排版；另外在文档开始前注入脚本把 `navigator.userAgentData.mobile` 置为 `false`、`platform` 置为 `Linux x86_64`，防止个别站点靠客户端提示仍判手机。独立浏览器 1.1（安卓独立测试壳）保持手机 UA 不变。
 - **网页输入**：点页面时收起地址栏编辑并隐藏系统输入法（不弹安卓键盘），之后分体键盘的字符通过 JS 注入当前聚焦的 `input / textarea / contentEditable`（正确的输入事件与选区），功能键可退格 / 删除 / 回车（表单自动提交）/ Tab 切换焦点 / Esc 失焦 / 方向键移动光标或滚动 / PageUp / PageDown / Home / End 滚动页面。
 - **键盘让位**：分体键盘展开时，浏览器窗口自动压到键盘上方的条带里并切紧凑顶栏；收起恢复原来的位置与大小（最大化状态会重新铺满）；适配态不允许最大化 / 拖动，拖顶栏空白或标签不会把窗口拖出键盘上方。
 - **窗口行为**：拖动顶栏空白或标签移动窗口（最大化时先从手指处缩回普通尺寸再跟随），双击无效；最大化铺满顶栏与 Dock 之间的区域，还原回原矩形；最小化隐藏到 Dock（地球仪图标亮橙色运行点）；点桌面图标 / 桌面其他窗口 / 打开概览 / 打开外部窗口时会先隐藏浏览器；关闭窗口销毁全部标签 WebView 与内核（停本地代理）。
@@ -233,7 +234,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `core/src/test/test_elf.c`：exec 计划构建测试（一次 open 探测、字符串池一次写入、脚本嵌套 ld.so、超长 argv 回退）
 - `core/src/test/bench_layers.c`：分层基准（读串、线程状态查找、exec argv 批量读写，仅打印）
 - `tools/termtest/.../SnapshotTest.java`：终端快照与回滚定位（纯 JVM）
-- `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲（含打开文件 `setText`）、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界）、核心文件协议解析（转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果）、内嵌浏览器（地址归一化 `BrowserUrl.normalize`：自动补 https / 保留 http 与内置页 / 搜索 / 转义；`BrowserChromeLayout` 在 360~1000dp 宽 × 1~6 标签 × 普通 / 紧凑下标签互不重叠、窗口三键 / 导航三键 / 地址栏 / 扩展 / 菜单 / 5 个菜单项都在窗内且不互相压住，紧凑顶栏比普通矮 8dp 以上）
+- `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲（含打开文件 `setText`）、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界）、核心文件协议解析（转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果）、内嵌浏览器（地址归一化 `BrowserUrl.normalize`：自动补 https / 保留 http 与内置页 / 搜索 / 转义；`BrowserChromeLayout` 在 360~1000dp 宽 × 1~6 标签 × 普通 / 紧凑下标签互不重叠、窗口三键 / 导航三键 / 地址栏 / 扩展 / 菜单 / 5 个菜单项都在窗内且不互相压住，紧凑顶栏比普通矮 8dp 以上）、电脑网页 UA（Android 手机 UA → 保留 Chrome 版本并去掉 Android / Mobile 标记，空 UA / 无版本 / 空版本回退 120.0.0.0，桌面 JS 脚本含 userAgentData 修正）
 - `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层（含剪贴板桩）直接驱动真实的 `DesktopView`（终端用内存桩 `FakeTerminalBackend` 输出彩色内容，文件用内存桩 `FakeFileService` 模拟核心家目录 / 子目录 / 共享文件夹），逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out` 并打印复制的剪贴板文本与保存的文件路径，没有真机也能核对界面、长按选词 / 复制与文件浏览逻辑
 - `tools/guestfiles-test/`：宿主 JVM 直接跑核心 `GuestFiles`（主目录骨架 / 共享文件夹与 `/sdcard` 映射 / 越界符号链接拒绝 / 读截断 / 二进制 / 写文件）
 - `tools/browsertest/`：浏览器宿主单测 `BrowserHostTest`（规则解析 / 合并 / 校验错误、gzip 解码改写，真实回环 HTTP 服务 + `LocalProxy` 验证 GET / POST 请求与响应改写、gzip 响应解压替换并重算长度、状态码改写、删头、block 403、CONNECT 隧道透传与拦截；58 项断言）与 `ExtensionHostTest`（manifest MV2/MV3 解析与本地化、ZIP/CRX 解析与路径穿越 / 超限拒绝、扩展存储、DNR 条件与动作、示例扩展、`LocalProxy` 联合 DNR；187 项断言）
@@ -285,7 +286,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 / 终端 **1.34**、桌面 **1.7**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 / 终端 **1.34**、桌面 **1.8**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -321,7 +322,7 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-desktop/                               AuraASL 桌面 APK（1.7：1.43 内嵌 Chrome 风格浏览器窗口；1.42 Dock / 概览接入浏览器）
+desktop/                               AuraASL 桌面 APK（1.8：1.44 内嵌浏览器默认电脑网页；1.43 内嵌 Chrome 风格浏览器窗口；1.42 Dock / 概览接入浏览器）
   src/main/java/com/AuraASL/desktop/
     DesktopActivity.java               横屏全屏沉浸入口：FrameLayout 底层 DesktopView、上层内嵌浏览器窗口；返回键逐层退出 + 退出时关闭会话
     DesktopView.java                   桌面总装：顶栏 / Dock（6 应用，含浏览器入口）/ 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动（浏览器可见时输入优先路由给它）
@@ -333,6 +334,7 @@ desktop/                               AuraASL 桌面 APK（1.7：1.43 内嵌 Ch
     BrowserChromeRenderer.java         顶栏绘制（深色 Chrome 配色：标签、地址栏、按钮图标、进度条、下拉菜单、紧凑态）
     BrowserInternalPages.java          内置页面 aura.internal：扩展管理 / 规则编辑 / 安装确认与动作分发
     BrowserUrl.java                    地址栏输入归一化（补 https / 搜索 / 保留协议，纯 Java，可单测）
+    BrowserDesktopMode.java            电脑网页模式：手机 UA → 桌面 Linux Chrome UA（保留内核版本）+ 桌面客户端提示 JS（纯 Java，可单测）
     DeskWindows.java                   窗口管理与内置应用（真实文件浏览 / 真实终端 / 文本编辑器并保存 / 设置 / 关于）+ 终端文本选择与复制浮条
     GuestFileService.java              文件数据接口（列目录 / 读文本 / 写文本，核心与预览桩共用）
     GuestFileProto.java                核心文件行协议解析（纯 Java，可单测）

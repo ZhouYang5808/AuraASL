@@ -2,13 +2,25 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.7**（包名 `com.AuraASL.desktop`，1.43 图形化 · 内嵌 Chrome 风格浏览器窗口，versionCode 8）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.8**（包名 `com.AuraASL.desktop`，1.44 图形化 · 内嵌浏览器默认电脑网页，versionCode 9）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.44 — 2026-12-29（图形化 · 电脑网页：AuraASL 桌面 1.8 内嵌浏览器默认按电脑版网页加载）
+
+**修正 1.7 内嵌浏览器默认显示手机网页的问题：WebView 默认 User-Agent 是手机版（`Linux; Android …; Mobile Safari`），站点因此返回手机页面；1.8 起每个标签改用桌面 Linux Chrome 的 UA（沿用内核实际的 Chrome 版本号），配合宽视口 + 整页缩放，并把 `navigator.userAgentData.mobile / platform` 切成桌面，默认看到的就是电脑网页。**
+
+- **桌面 UA**：新增纯 Java 类 `BrowserDesktopMode`——`desktopUserAgent(defaultUa)` 用正则 `Chrome/([0-9]+(?:\.[0-9]+)*)` 从 `WebSettings.getDefaultUserAgent()` 取内核 Chrome 版本，拼成 `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<版本> Safari/537.36`（不含 `Android` / `Mobile` / `wv` 标记）；默认 UA 为空、没有 `Chrome/` 或版本号为空时回退 `120.0.0.0`。`BrowserWindow.webSettings()` 在创建每个标签 WebView 时调用 `setUserAgentString(desktopUa())`，隐藏的扩展后台 WebView 也同步设置，保证扩展后台发出的请求与标签一致。
+- **桌面视口**：标签 WebView 保持 `setUseWideViewPort(true)` + `setLoadWithOverviewMode(true)` + 缩放开关：桌面 UA 下没有 viewport meta 的站点按约 980px 电脑版宽度排版，再由概览模式等比缩进桌面窗口（窗口窄时整页可见，双指可放大）；响应式站点按设备宽度给出桌面布局。
+- **客户端提示修正**：标签 WebView 创建后用 `WebViewCompat.addDocumentStartJavaScript(web, DESKTOP_JS, {"*"})` 在文档开始前注入小脚本，把 `navigator.userAgentData.mobile` 固定为 `false`、`platform` 固定为 `Linux x86_64`（不支持该特性时静默跳过），防止个别站点不看 UA 而靠 UA-CH / JS 仍判成手机；`navigator.userAgent` 随 `setUserAgentString` 已自动是桌面版。注入失败不影响页面加载。
+- **范围**：只改桌面内嵌浏览器窗口；独立浏览器 1.1（安卓独立 UI 测试壳）仍用手机 UA（`BrowserActivity` 未改），核心 / 终端 / 浏览器版本不变。
+- **版本与产物**：桌面升到 **1.8**（versionCode 9），`dist/auraasl-desktop-1.8.apk` 约 1.2 MB，SHA-256 `a84fa4eccd38dbfb6fe39372c8c9b466ca96e6950d1a6e3aa5d612b9e799ce79`，同签名 `9a3c4075…07252c` 可覆盖安装 1.7；顶栏与窗口交互未变，`dist/desktop-preview/` 35 张预览图无需重出。
+- **测试**：`DesktopCoreTest` 追加 8 项桌面 UA 断言（Android 手机 UA → `X11; Linux x86_64` 头且保留 `Chrome/131.0.6778.39`、无 `Mobile` / `Android` / `wv`、空 UA 回退 120、无 Chrome 版本回退、`Chrome/` 空版本回退、桌面 JS 含 `userAgentData` / `mobile`）；`./gradlew :desktop:assembleRelease` 通过。
+- **当前边界**：仍无真机，桌面 UA / 视口 / 注入脚本是否让常见站点（Bing、GitHub、B 站、百度等）稳定返回电脑版需在真机上看一眼；个别站点若在前端读 `maxTouchPoints` 或做 App 引导，仍可能给出带移动元素的自适应页；独立浏览器仍为手机网页。
 
 ## 1.43 — 2026-12-27（图形化 · 内嵌浏览器：AuraASL 桌面 1.7 把浏览器做成桌面里的 Chrome 风格窗口）
 

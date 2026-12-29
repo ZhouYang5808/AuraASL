@@ -316,6 +316,21 @@ public final class DesktopCoreTest {
         check(BrowserUrl.normalize("   ") == null, "空地址返回 null");
         check(BrowserUrl.normalize("a+b&c").contains("a%2Bb%26c"), "搜索参数转义: " + BrowserUrl.normalize("a+b&c"));
 
+        // 内嵌浏览器：电脑网页模式（1.8）—— 默认手机 UA 换成桌面 Chrome UA，保留内核 Chrome 版本
+        String androidUa = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36"
+                + " (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36";
+        String desktopUa = BrowserDesktopMode.desktopUserAgent(androidUa);
+        check(desktopUa.startsWith("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"), "桌面 UA 头部: " + desktopUa);
+        check(desktopUa.contains("Chrome/131.0.6778.39"), "桌面 UA 沿用内核 Chrome 版本: " + desktopUa);
+        check(desktopUa.endsWith("Safari/537.36") && !desktopUa.contains(" Mobile "), "桌面 UA 无 Mobile 标记");
+        check(!desktopUa.contains("Android") && !desktopUa.contains("wv"), "桌面 UA 无 Android / wv 标记");
+        check(BrowserDesktopMode.desktopUserAgent(null).contains("Chrome/120.0.0.0"), "空 UA 用回退版本");
+        check(BrowserDesktopMode.desktopUserAgent("Mozilla/5.0 (Linux; Android 14)").contains("Chrome/120.0.0.0"),
+                "解析不到 Chrome 版本用回退");
+        check(BrowserDesktopMode.desktopUserAgent("Chrome/").contains("Chrome/120.0.0.0"), "Chrome/ 空版本用回退");
+        check(BrowserDesktopMode.DESKTOP_JS.contains("userAgentData") && BrowserDesktopMode.DESKTOP_JS.contains("mobile"),
+                "桌面 JS 修正 userAgentData.mobile");
+
         // 内嵌浏览器：Chrome 顶栏几何（标签栏 / 工具栏 / 菜单）
         float[] widthsDp = {360f, 420f, 700f, 1000f};
         int[] tabCounts = {1, 2, 4, 6};
@@ -380,7 +395,7 @@ public final class DesktopCoreTest {
         small.compute(700f * 3f, 3f, 2, true, false);
         check(small.totalH < normal.totalH - 8f * 3f, "紧凑顶栏更矮: " + small.totalH + " < " + normal.totalH);
 
-        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议 / 内嵌浏览器顶栏与地址）");
+        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议 / 内嵌浏览器顶栏与地址 / 电脑网页 UA）");
         else System.out.println("DesktopCoreTest FAILED: " + fails);
         if (fails > 0) System.exit(1);
     }

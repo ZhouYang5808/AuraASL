@@ -24,12 +24,15 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import androidx.webkit.WebViewCompat;
+
 import com.AuraASL.browser.BrowserCore;
 import com.AuraASL.browser.BrowserWebViewClient;
 import com.AuraASL.browser.ExtensionRuntime;
 import com.AuraASL.browser.ExtensionStore;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Locale;
 
 /**
@@ -193,6 +196,7 @@ final class BrowserWindow extends FrameLayout implements BrowserChromeView.Host 
         bs.setDatabaseEnabled(true);
         bs.setAllowFileAccess(false);
         bs.setAllowContentAccess(false);
+        bs.setUserAgentString(desktopUa());
         bg.setBackgroundColor(Color.TRANSPARENT);
         bg.setFocusable(false);
         bg.setClickable(false);
@@ -447,12 +451,28 @@ final class BrowserWindow extends FrameLayout implements BrowserChromeView.Host 
 
     // ---------------- WebView / 标签 ----------------
 
+    private String desktopUaCache;
+
+    /** 桌面 Chrome UA（1.8）：保留内核 Chrome 版本号，去掉 Android / Mobile 标记，站点返回电脑网页。 */
+    private String desktopUa() {
+        if (desktopUaCache != null) return desktopUaCache;
+        String def = null;
+        try {
+            def = WebSettings.getDefaultUserAgent(ctx);
+        } catch (Throwable ignored) {
+        }
+        desktopUaCache = BrowserDesktopMode.desktopUserAgent(def);
+        return desktopUaCache;
+    }
+
     private WebSettings webSettings(WebView web) {
         web.setBackgroundColor(0xFFFFFFFF);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
+        // 电脑网页模式（1.8）：桌面 UA + 宽视口（约 980px 布局）+ 整页缩放，不再按手机网页排版
+        s.setUserAgentString(desktopUa());
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(true);
@@ -474,6 +494,12 @@ final class BrowserWindow extends FrameLayout implements BrowserChromeView.Host 
         final WebView web = new WebView(ctx);
         tab.web = web;
         webSettings(web);
+        try {
+            // 文档开始前把 navigator.userAgentData.mobile / platform 也切成桌面，防止个别站点靠客户端提示判手机
+            WebViewCompat.addDocumentStartJavaScript(web, BrowserDesktopMode.DESKTOP_JS,
+                    Collections.singleton("*"));
+        } catch (Throwable ignored) {
+        }
         tab.isStart = url == null || url.isEmpty();
         tab.url = tab.isStart ? "" : url;
         tab.attachedVersion = extVersion;
