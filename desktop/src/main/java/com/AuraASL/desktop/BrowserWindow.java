@@ -150,7 +150,7 @@ final class BrowserWindow extends FrameLayout implements BrowserChromeView.Host 
         this.ctx = ctx;
         this.core = core;
         this.host = host;
-        this.d = ctx.getResources().getDisplayMetrics().density;
+        this.d = Ui.scaledDensity(ctx.getResources().getDisplayMetrics().density);
         this.ui = new Ui(d);
 
         GradientDrawable bg = new GradientDrawable();

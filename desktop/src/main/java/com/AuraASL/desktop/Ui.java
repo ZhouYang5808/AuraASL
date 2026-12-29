@@ -11,6 +11,16 @@ final class Ui {
     static final int ORANGE = 0xFFE95420;
     static final int ORANGE_HI = 0xFFF5793B;
 
+    /**
+     * 桌面全局界面缩放（1.9 起）：顶栏 / Dock / 图标 / 窗口 / 文字 / 分体键盘 / 内嵌浏览器顶栏
+     * 全部以「系统 density × 本系数」为基准，整体比原来小一档（真机屏幕按 3x 密度算时 1dp 偏大）。
+     */
+    static final float UI_SCALE = 0.80f;
+
+    static float scaledDensity(float rawDensity) {
+        return rawDensity * UI_SCALE;
+    }
+
     static final Typeface SANS = Typeface.create("sans-serif", Typeface.NORMAL);
     static final Typeface SANS_BOLD = Typeface.create("sans-serif", Typeface.BOLD);
     static final Typeface MONO = Typeface.create("monospace", Typeface.NORMAL);

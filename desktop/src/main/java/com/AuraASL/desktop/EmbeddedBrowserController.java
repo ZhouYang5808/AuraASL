@@ -36,7 +36,7 @@ final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.H
         this.activity = activity;
         this.root = root;
         this.view = view;
-        this.d = activity.getResources().getDisplayMetrics().density;
+        this.d = Ui.scaledDensity(activity.getResources().getDisplayMetrics().density);
     }
 
     private int[] computeBounds() {

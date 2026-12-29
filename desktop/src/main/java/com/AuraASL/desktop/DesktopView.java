@@ -131,12 +131,15 @@ public final class DesktopView extends View {
         }
     };
 
+    /** 全局界面缩放系数（预览机与测试共用）：实际 UI 密度 = 系统 density × 该值。 */
+    public static float uiScale() { return Ui.UI_SCALE; }
+
     public DesktopView(Context ctx, TerminalBackend.Factory terminalFactory,
                        GuestFileService.Factory fileFactory) {
         super(ctx);
         this.terminalFactory = terminalFactory;
         this.fileService = fileFactory.create();
-        d = getResources().getDisplayMetrics().density;
+        d = Ui.scaledDensity(getResources().getDisplayMetrics().density);
         ui = new Ui(d);
         topBarH = 38f * d;
 

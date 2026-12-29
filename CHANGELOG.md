@@ -2,13 +2,24 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.8**（包名 `com.AuraASL.desktop`，1.44 图形化 · 内嵌浏览器默认电脑网页，versionCode 9）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.9**（包名 `com.AuraASL.desktop`，1.45 图形化 · 全局界面缩放 0.80，versionCode 10）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.45 — 2026-12-29（图形化 · 界面缩放：AuraASL 桌面 1.9 全桌面缩小一档，全局缩放 0.80）
+
+**真机上整个桌面（顶栏、Dock、图标、窗口、文字、分体键盘、内嵌浏览器顶栏）比例偏大；1.9 起引入统一系数 `Ui.UI_SCALE = 0.80`：桌面实际界面密度 = 系统 density × 0.80，所有自绘 UI 仍按原来的 dp 设计稿计算，整体等比缩小约 20%。**
+
+- **统一缩放入口**：`Ui` 新增 `UI_SCALE = 0.80f` 与 `Ui.scaledDensity(raw)`；只有三处读取系统密度的地方改为走它——`DesktopView` 的 `d`（顶栏 / Dock / 桌面图标 / 桌面窗口 / 概览 / 选词浮条 / 时钟字体 / 分体键盘全部由它派生）、`BrowserWindow` 的 `d`（内嵌浏览器顶栏、窗口圆角 / 阴影、窗口边界与最小尺寸）与 `EmbeddedBrowserController` 的 `d`（窗口边距 / 初始 740×… 尺寸 / 最小 320×190dp）。`DeskWindows`、`SplitKeyboard`、`KeyboardLayout`、`BrowserChromeLayout / Renderer`、`BrowserPreview` 都用传入的缩放后 `d` / `ui`，因此一处生效、全套跟随，无需逐个改常量。
+- **哪些变小了**：顶栏高 40dp→32dp 基准（约 96px@3x）；Dock 宽 56dp→44.8dp、图标间距 46dp→36.8dp、地球仪等图标随之缩小；桌面图标与文字、窗口标题栏高与关闭按钮、终端 / 编辑器 / 文件网格字号与行高、分体键盘键帽（约 44×28dp → 35×22dp，面板高度同步变矮）、内嵌浏览器标签栏 / 工具栏 / 地址栏 / 按钮图标与起始页、外部像素 / 文本窗口、概览网格与选词浮条，全部按 0.80 等比缩小。
+- **没变的**：内嵌浏览器的网页内容由真实 WebView 渲染，CSS 像素不乘本系数（电脑网页仍按 980px 排版缩进窗口）；独立浏览器 1.1、核心、终端版本与行为不变；桌面逻辑（点击 / 拖动 / 长按选词 / 滚轮 / 键盘锁存 / 窗口最大化等）全部沿用，命中矩形与绘制用同一个 `d` 同步缩放。
+- **预览机与单测**：`tools/desktoppreview` 的 `PreviewMain` 传给 `Context` 的仍是系统原密度（3f / 2.75f 等），另用 `DesktopView.uiScale()` 算出界面密度 `d` 供自身坐标与断言使用，避免二次缩放；重渲染 `dist/desktop-preview/` 全部 35 张图并核对 01 桌面 / 02 终端 / 03 键盘 / 04 输入 / 08 概览 / 30 浏览器起始页 / 32 扩展管理 / 35 键盘+浏览器紧凑窗口：无重叠、无裁切。
+- **版本与产物**：桌面升到 **1.9**（versionCode 10），`dist/auraasl-desktop-1.9.apk` 约 1.2 MB，SHA-256 `4f557c5d2421824157944c9796675ee9e13e76738162e5721e655b1c7f5629a1`，同签名 `9a3c4075…07252c` 可覆盖安装 1.8。
+- **当前边界**：0.80 是按预览机观感定的，真机若仍偏大 / 偏小，只需改 `Ui.UI_SCALE` 一个常量后重构建；分体键盘键帽随之变小（约 35×22dp），若觉得打字太挤可单独让键盘不参与缩放（待反馈再调）；本次无真机，缩小后的实际观感与触控命中需实机确认。
 
 ## 1.44 — 2026-12-29（图形化 · 电脑网页：AuraASL 桌面 1.8 内嵌浏览器默认按电脑版网页加载）
 
