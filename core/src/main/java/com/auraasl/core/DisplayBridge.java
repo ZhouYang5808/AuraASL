@@ -33,6 +33,8 @@ import java.util.Set;
  *     TITLE <id> <title...>                 → OK
  *     TEXT <id> <base64(utf8)>              → OK
  *     PIXELS <id> <w> <h> <base64(rgba)>    → OK          （长度须为 w*h*4，RGBA 字节序）
+ *     PIXELRECT <id> <x> <y> <w> <h> <base64(rgba)> → OK  （1.35 局部更新：只改已有帧的一块，
+ *                                                          须先 PIXELS 建帧；单块原始数据上限 128KB 像素）
  *     CLOSE <id>                            → OK
  *   核心 → 客户端（异步事件，可能夹在应答之间）：
  *     INPUT <id> <type> <x> <y> <base64(text)>
@@ -45,6 +47,7 @@ public final class DisplayBridge {
     public static final int PROTOCOL_VERSION = 1;
     private static final int MAX_LINE = 12 * 1024 * 1024;      // 单行上限（约 8 MB 原始像素）
     private static final long MAX_PIXELS = 2_000_000L;         // 单帧像素数上限
+    private static final long MAX_RECT_PIXELS = 131_072L;      // 单次局部更新像素数上限（512KB 原始数据，Binder 事务安全）
     private static final int MAX_TEXT = 1024 * 1024;           // 文本窗口最大字符数
 
     private final Object lock = new Object();
@@ -194,6 +197,7 @@ public final class DisplayBridge {
         private final Socket sock;
         private final OutputStream out;
         private final Set<Integer> myWindows = new HashSet<>();
+        private final Map<Integer, int[]> myPixelSizes = new HashMap<>();   // 像素窗口客户尺寸（校验局部更新越界）
         private volatile boolean closed;
 
         ClientConn(Socket s) {
@@ -209,6 +213,7 @@ public final class DisplayBridge {
         void removeWindow(int id) {
             synchronized (myWindows) {
                 myWindows.remove(id);
+                myPixelSizes.remove(id);
             }
         }
 
@@ -260,6 +265,8 @@ public final class DisplayBridge {
                             handleText(line);
                         } else if (line.startsWith("PIXELS ")) {
                             handlePixels(line);
+                        } else if (line.startsWith("PIXELRECT ")) {
+                            handlePixelRect(line);
                         } else if (line.startsWith("CLOSE ")) {
                             handleClose(line);
                         } else {
@@ -287,6 +294,7 @@ public final class DisplayBridge {
             synchronized (myWindows) {
                 mine = new ArrayList<>(myWindows);
                 myWindows.clear();
+                myPixelSizes.clear();
             }
             IAuraDisplay d;
             synchronized (lock) {
@@ -381,6 +389,7 @@ public final class DisplayBridge {
             }
             synchronized (myWindows) {
                 myWindows.add(id);
+                if (kind == IAuraDisplay.KIND_PIXELS) myPixelSizes.put(id, new int[]{w, h});
             }
             sendLine("OK " + id);
         }
@@ -478,6 +487,64 @@ public final class DisplayBridge {
                 sendLine("OK");
             } catch (Throwable e) {
                 replyErr("更新像素失败：" + msgOf(e));
+            }
+        }
+
+        private void handlePixelRect(String line) {
+            String[] p = line.split(" ", 7);
+            if (p.length < 6) {
+                replyErr("用法：PIXELRECT <id> <x> <y> <w> <h> <base64>");
+                return;
+            }
+            int id = parseId(p[1]);
+            int x, y, w, h;
+            try {
+                x = Integer.parseInt(p[2]);
+                y = Integer.parseInt(p[3]);
+                w = Integer.parseInt(p[4]);
+                h = Integer.parseInt(p[5]);
+            } catch (NumberFormatException e) {
+                replyErr("坐标与宽高必须是整数");
+                return;
+            }
+            if (x < 0 || y < 0 || w < 1 || h < 1 || (long) w * h > MAX_RECT_PIXELS) {
+                replyErr("局部像素块超出范围（x,y>=0，w,h>=1，w*h<=" + MAX_RECT_PIXELS + "）");
+                return;
+            }
+            int[] size;
+            synchronized (myWindows) {
+                size = myPixelSizes.get(id);
+            }
+            if (size == null) {
+                replyErr("窗口不存在或不是像素窗口：" + id);
+                return;
+            }
+            if (x + w > size[0] || y + h > size[1]) {
+                replyErr("局部像素块越界（窗口 " + size[0] + "x" + size[1] + "）");
+                return;
+            }
+            byte[] rgba;
+            try {
+                rgba = p.length >= 7 && p[6] != null
+                        ? Base64.getDecoder().decode(p[6].trim()) : new byte[0];
+            } catch (IllegalArgumentException e) {
+                replyErr("base64 无效");
+                return;
+            }
+            if (rgba.length != w * h * 4) {
+                replyErr("像素数据长度应为 " + (w * h * 4) + " 字节，实际 " + rgba.length);
+                return;
+            }
+            IAuraDisplay d = displayFor(id);
+            if (d == null) {
+                replyErr("窗口不存在：" + id);
+                return;
+            }
+            try {
+                d.setPixelsRect(id, x, y, w, h, rgba);
+                sendLine("OK");
+            } catch (Throwable e) {
+                replyErr("更新像素块失败：" + msgOf(e));
             }
         }
 

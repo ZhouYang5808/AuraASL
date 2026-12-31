@@ -57,6 +57,11 @@ public final class DesktopDisplay extends IAuraDisplay.Stub {
     }
 
     @Override
+    public void setPixelsRect(int id, int x, int y, int width, int height, byte[] rgba) {
+        view.extSetPixelsRect(id, x, y, width, height, rgba);
+    }
+
+    @Override
     public void closeWindow(int id) {
         view.extCloseWindow(id);
     }

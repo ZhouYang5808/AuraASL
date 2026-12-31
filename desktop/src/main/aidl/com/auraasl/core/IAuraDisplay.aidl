@@ -18,6 +18,9 @@ interface IAuraDisplay {
     void setText(int id, String text);
     /* 像素窗口：RGBA 字节序（每像素 4 字节：R,G,B,A），长度必须等于 width*height*4 */
     void setPixels(int id, int width, int height, in byte[] rgba);
+    /* 像素窗口局部更新（1.35）：把 (x,y) 处 width×height 的 RGBA 块写入已有帧（须先 setPixels 建帧，
+       且 x+width <= 客户宽、y+height <= 客户高）；单块原始字节建议 <= 256KB，避免 Binder 事务超限 */
+    void setPixelsRect(int id, int x, int y, int width, int height, in byte[] rgba);
     void closeWindow(int id);
     void closeAll();
 }

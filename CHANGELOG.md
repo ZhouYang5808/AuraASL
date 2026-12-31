@@ -2,13 +2,27 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 / 终端 **1.34**（versionCode 34）；图形桌面 **AuraASL 桌面 1.9**（包名 `com.AuraASL.desktop`，1.45 图形化 · 全局界面缩放 0.80，versionCode 10）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
-- 核心 / 终端构建串：`AuraASL/1.34 (built Dec 27 2026 06:49:39)`
+- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.10**（包名 `com.AuraASL.desktop`，1.46 图形化 · 图形应用，versionCode 11）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 核心构建串：`AuraASL/1.35 (built Dec 31 2026 11:20:09)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.46 — 2026-12-31（图形化 · 图形应用：核心 1.35 + 桌面 1.10 支持 X11 图形程序 / VS Code 桌面窗口）
+
+**需要图形桌面的 Linux 应用（VS Code、GIMP 等）现在可以在 AuraASL 桌面的一个窗口里直接运行：rootfs 里用 Xvfb 虚拟显示 + x11vnc 转发，核心自带静态 aarch64 桥 `aura-x11` 把 RFB 画面分块推给桌面的外部像素窗口、把桌面触控与分体键盘回传成 RFB 指针 / 键盘事件；启动脚本 `aura-gui <命令>` 一键拉起整套环境。显示服务新增 `PIXELRECT` 局部更新，桌面像素窗口改成可变位图就地改写并直接缩放绘制，不再整帧 base64 / 重建缩放位图。**
+
+- **显示服务 `PIXELRECT`（核心 1.35）**：`DisplayBridge` 新增 `PIXELRECT <id> <x> <y> <w> <h> <base64(rgba)>`——只能对已用 `PIXELS` 建过帧的像素窗口做局部更新；校验坐标 / 尺寸 / 窗口归属 / 越界 / 长度（`w*h*4`）/ base64，单次最多 131072 像素（512 KB RGBA，远低于 Binder 事务上限），成功回 `OK`，失败回中文 `ERR`；`CREATE PIXELS` 时按连接记录像素尺寸（断线 / 关窗清理），跨连接的局部更新、文本窗口、已关闭窗口一律拒绝。`IAuraDisplay.aidl` 新增 `setPixelsRect(int id, int x, int y, int width, int height, in byte[] rgba)`，核心 / 桌面 / 终端三份 AIDL 同步。
+- **桌面像素窗口（桌面 1.10）**：`DeskWindows` 像素窗口新增 `int[] clientPixels` 帧缓存，`setClientPixels` 改为创建可变 `Bitmap`（`createBitmap(w,h,ARGB_8888)` + `setPixels`，原 `createBitmap(colors,…)` 是不可变位图，局部写会失败）；`setClientPixelsRect` 只把 RGBA 块写进缓存对应矩形并 `Bitmap.setPixels(…, x, y, w, h)`，删除整张缩放位图缓存 `clientScaled`，绘制直接用 `drawBitmap(bitmap, srcRect, dstRect, null)` 让系统按目标矩形缩放——每次局部更新不再重建整帧位图。`DesktopDisplay` 覆写 `setPixelsRect` → `DesktopView.extSetPixelsRect`（post 到主线程）→ `DeskWindows.setClientPixelsRect`。
+- **图形应用桥 `aura-x11`（核心 APK 自带静态 aarch64 可执行，`tools/aura-x11/aura-x11.c`）**：读 rootfs 里显示服务端口 → `HELLO` / `CREATE PIXELS <宽> <高> <标题>`；连接本机 `x11vnc` 的 RFB 3.8（无密码，仅 `127.0.0.1`），发 `SetPixelFormat`（32bpp / 24 depth / 小端 true-color，红 16 绿 8 蓝 0）与 `SetEncodings`（仅 Raw），请求增量 `FramebufferUpdate`，把 Raw 矩形按 256×256 分块转 RGBA 后用 `PIXELRECT` 推送（含首帧整屏）；反向读显示服务 `INPUT`：指针按下 / 移动 / 抬起与按钮掩码转 `PointerEvent`，单个字符按 Unicode keysym、键名（Enter / Backspace / Left…）按 X keysym、Ctrl+X / Shift+X / Alt+X 组合键拆成“修饰键按下 → 键 → 修饰键抬起”发 `KeyEvent`；收到桌面 `CLOSED` 或任一端断开即退出 0。不依赖 Android API，可在宿主 gcc 编译做协议测试。
+- **启动脚本 `aura-gui`（`tools/aura-x11/aura-gui.sh`，安装到 `/usr/local/bin/aura-gui`）**：用法 `aura-gui [--size WxH] [--title 标题] [--scale N] [--no-install] <命令> [参数…]`，默认 1280×800（宽 240..2560、高 180..1600、总像素 ≤ 200 万）。首次运行检测 `Xvfb` / `x11vnc`，缺失时提示用 `apt-get install -y --no-install-recommends xvfb x11vnc x11-xkb-utils xkb-data x11-xserver-utils` 自动安装（`--no-install` 或非交互时只提示退出）；选空闲 X 显示号 20..59 与 VNC 端口 5901..5959（每个实例独立）；`setsid` 启动应用，对 `code / code-insiders / codium / cursor / electron / google-chrome / chromium` 等 Electron / Chromium 应用自动追加 `--no-sandbox --disable-gpu --disable-dev-shm-usage` 与 `--force-device-scale-factor=2`（`--scale` 可调，`1` 关闭缩放，Xvfb 下软件渲染）；窗口关闭（桥收到 `CLOSED`）或应用退出即结束应用进程组并清理 Xvfb / x11vnc；日志在 `/tmp/aura-gui-*`。
+- **核心自动部署（1.35）**：`RootfsManager.ensureRuntimeFiles` 末尾调 `ensureGuiBridge()`，把 APK assets 里的 `aura-x11` 与 `aura-gui` 安装到 rootfs 的 `/usr/local/bin/`（带版本标记文件 `.aura-x11.ver` / `.aura-gui.ver`，内容版本 + SDK_INT 变化才覆盖，`chmod 0755`）。升级核心后启动核心 / 新建会话即自动就位，rootfs 无需重装。
+- **使用方式**：在**桌面里的终端窗口**（桌面需保持在前台，显示服务才连着）运行例如 `cd ~ && aura-gui code .`；首个 `CREATE PIXELS` 像素窗口出现在桌面里，可拖动标题栏 / 最大化 / × 关闭，点按 = 鼠标左键，分体键盘字符与回车 / 退格 / 方向 / Ctrl 组合都会送进应用。VS Code 需自行在 rootfs 里安装 arm64 版（如从 `https://update.code.visualstudio.com/latest/linux-deb-arm64/stable` 下载 `.deb` 后 `apt install -y ./code.deb`，或配微软 apt 源），本版本不内置 VS Code。
+- **版本与产物**：核心升到 **1.35**（versionCode 35），`dist/auraasl-core-1.35.apk` 约 0.95 MB（assets 新增 `aura-x11` / `aura-gui`），SHA-256 `ceec1613cc73c6b5b31a6f152bf3dd771c594951355d081e6d3852626c7f8932`，构建串 `AuraASL/1.35 (built Dec 31 2026 11:20:09)`；桌面升到 **1.10**（versionCode 11），`dist/auraasl-desktop-1.10.apk` 约 1.2 MB，SHA-256 `824402553d92e61a6a20327442872d4c9b9a7004b73cc491bff0f81251f2be34`；同签名 `9a3c4075…07252c`，可直接覆盖 1.34 / 1.9。终端 1.34、独立浏览器 1.1 未变，无需重装。
+- **测试**：`DisplayBridgeHostTest` 新增 12 项 `PIXELRECT` 用例（建帧后整块更新、应答与参数 `id|1,1|2x2|16`、越界 / 负坐标 / 长度不符 / 零尺寸 / 超 131072 像素、跨连接拒绝、已关闭窗口拒绝、文本窗口拒绝）；`tools/aura-x11/test_bridge.py` 用假显示服务 + 假 RFB 服务验证握手指令、256×256 分块、RGBA 颜色、指针 / 字符 / 键名 / Ctrl / Shift / Alt / 中文 keysym、`CLOSED` 退出；`tools/aura-x11/test_e2e_host.py` 在宿主用真实 Xvfb + x11vnc + `aura-gui` 脚本 + 桥 + ctypes 画的 X11 窗口跑通“画面像素到达、点击与按键被 X 收到、关窗后进程组清理”。`./gradlew :core:assembleRelease :desktop:assembleRelease` 通过；预览机重新编译运行，外部像素窗口预览图与 1.9 逐字节一致（渲染无回归）。
+- **当前边界**：无真机环境——release 构建、宿主协议单测、真实 Xvfb + x11vnc 端到端均已通过，但**在手机 rootfs 里 `apt` 装 Xvfb / x11vnc、启动 VS Code 的实际帧率与触控 / 分体键盘输入、Electron 在应用沙箱内的稳定性需实机验证**；需要先在 rootfs 里用 apt 安装 Xvfb / x11vnc（约数十 MB）；仅单指指针（无右键 / 滚轮映射），键盘走分体键盘（无系统输入法 / 无剪贴板共享 / 无声音）；软件渲染、无 GPU 加速，VS Code 默认 2 倍界面缩放可按 `--scale` 调；非 Electron 应用不会自动加参数；同时运行多个实例受显示号 20..59、VNC 端口 5901..5959 限制；桌面窗口关闭会结束应用，桌面退到后台时无法新建窗口。
 
 ## 1.45 — 2026-12-29（图形化 · 界面缩放：AuraASL 桌面 1.9 全桌面缩小一档，全局缩放 0.80）
 

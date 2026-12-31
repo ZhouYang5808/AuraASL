@@ -13,6 +13,8 @@ public interface IAuraDisplay {
 
     void setPixels(int id, int width, int height, byte[] rgba);
 
+    void setPixelsRect(int id, int x, int y, int width, int height, byte[] rgba);
+
     void closeWindow(int id);
 
     void closeAll();

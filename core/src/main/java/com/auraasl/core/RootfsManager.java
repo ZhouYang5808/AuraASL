@@ -745,6 +745,7 @@ public final class RootfsManager {
         ensureBootScript();
         ensureInitBinary();
         ensureDisplayClient();
+        ensureGuiBridge();
     }
 
     /**
@@ -962,6 +963,48 @@ public final class RootfsManager {
             writeText(ver, want);
         } catch (Throwable t) {
             android.util.Log.w("AuraRootfs", "安装 aura-display 失败: " + t);
+        }
+    }
+
+    /**
+     * 图形应用支持（1.35）：静态桥 /usr/local/bin/aura-x11 + 启动脚本 /usr/local/bin/aura-gui。
+     * aura-gui 在 Xvfb 虚拟显示里跑图形程序（如 VS Code），aura-x11 把 x11vnc 的 RFB 画面
+     * 分块推给桌面显示服务并回传指针 / 键盘事件。rootfs 里的 Xvfb / x11vnc 由用户在首次运行时
+     * 按 aura-gui 提示用 apt 安装。
+     */
+    private void ensureGuiBridge() {
+        ensureAssetFile("aura-x11", "usr/local/bin/aura-x11", "usr/local/bin/.aura-x11.ver", "1", 100 * 1024);
+        ensureAssetFile("aura-gui", "usr/local/bin/aura-gui", "usr/local/bin/.aura-gui.ver", "1", 200);
+    }
+
+    /** 把 APK 里的 asset 安装到 rootfs（带版本标记，内容变了才覆盖，并设为可执行） */
+    private void ensureAssetFile(String asset, String rel, String verRel, String ver, long minSize) {
+        File f = new File(rootfsDir, rel);
+        File verFile = new File(rootfsDir, verRel);
+        String want = ver + "-" + Build.VERSION.SDK_INT;
+        try {
+            String have = "";
+            if (verFile.isFile() && verFile.length() < 64) {
+                byte[] b = new byte[(int) verFile.length()];
+                try (FileInputStream in = new FileInputStream(verFile)) {
+                    int n = in.read(b);
+                    if (n > 0) have = new String(b, 0, n, StandardCharsets.UTF_8);
+                }
+            }
+            if (f.isFile() && f.length() > minSize && want.equals(have)) return;
+            File tmp = new File(f.getPath() + ".tmp");
+            try (InputStream in = ctx.getAssets().open(asset);
+                 OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.renameTo(f);
+            android.system.Os.chmod(f.getAbsolutePath(), 0755);
+            writeText(verFile, want);
+        } catch (Throwable t) {
+            android.util.Log.w("AuraRootfs", "安装 " + asset + " 失败: " + t);
         }
     }
 

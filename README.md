@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 / 终端 1.34 · 桌面 1.9 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 1.35 / 终端 1.34 · 桌面 1.10 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,29 +15,29 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）；1.8 起内嵌浏览器**默认按电脑网页加载**——WebView 改用桌面 Linux Chrome 的 User-Agent（保留内核 Chrome 版本）并配合宽视口 / 整页缩放，不再被站点识别成手机而返回手机版网页；1.9 起**桌面全局界面缩放为 0.80**——顶栏、Dock、桌面图标、窗口标题栏与正文、图标、分体键盘、内嵌浏览器顶栏全部按 80% 基准重算，整体小一档
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）；1.8 起内嵌浏览器**默认按电脑网页加载**——WebView 改用桌面 Linux Chrome 的 User-Agent（保留内核 Chrome 版本）并配合宽视口 / 整页缩放，不再被站点识别成手机而返回手机版网页；1.9 起**桌面全局界面缩放为 0.80**——顶栏、Dock、桌面图标、窗口标题栏与正文、图标、分体键盘、内嵌浏览器顶栏全部按 80% 基准重算，整体小一档；1.10 起**可以运行需要图形桌面的 Linux 应用（VS Code 等）**——rootfs 里 `aura-gui code .` 拉起 Xvfb + x11vnc + 应用，核心自带静态桥 `aura-x11` 把画面按 `PIXELRECT` 局部推给桌面像素窗口并回传触控 / 键盘输入
 - **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效。1.41 起（浏览器 1.1）内置 **WebExtensions 兼容层**：安装 `.zip / .crx / .xpi` 扩展包，隔离世界注入内容脚本、隐藏后台 WebView 承载 background / service worker，`chrome.*`（`browser.*`）基础 API，并把扩展 `declarativeNetRequest` 规则接入本地代理与 HTTPS 改写
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心与终端两个为 1.34；桌面是独立应用 1.9，可单独安装，终端 / 文件 / 外部窗口功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
+从 `dist/` 或 Release 附件下载 APK（核心为 1.35、终端仍为 1.34，桌面是独立应用 1.10，可单独安装，终端 / 文件 / 外部窗口 / 图形应用功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
-| `auraasl-core-1.34.apk` | AuraASL 核心（含显示服务与窗口协议） | `com.auraasl.core` |
-| `auraasl-shell-1.34.apk` | AuraASL 终端 | `com.auraasl.shell` |
-| `auraasl-desktop-1.9.apk` | AuraASL 桌面（图形化第十步，全局界面缩放 0.80 + 内嵌浏览器默认电脑网页 + Chrome 风格窗口 + Dock / 概览 + 显示服务外部窗口 + 64 键分体键盘） | `com.AuraASL.desktop` |
+| `auraasl-core-1.35.apk` | AuraASL 核心（含显示服务与 `PIXELRECT`、图形应用桥 `aura-x11` / `aura-gui`） | `com.auraasl.core` |
+| `auraasl-shell-1.34.apk` | AuraASL 终端（本版未变） | `com.auraasl.shell` |
+| `auraasl-desktop-1.10.apk` | AuraASL 桌面（图形化第十一步，像素窗口 `PIXELRECT` 局部更新 + 图形应用窗口 + 全局界面缩放 0.80 + 内嵌浏览器 + Chrome 风格窗口 + Dock / 概览 + 64 键分体键盘） | `com.AuraASL.desktop` |
 | `auraasl-browser-1.1.apk` | AuraASL 浏览器（1.41：本地代理 + WebView 响应改写 + 扩展兼容层；安卓独立 UI，仅测试用，桌面 1.7 已内置同一内核） | `com.AuraASL.browser` |
 
 四个 APK 使用同一签名（核心与终端需同时安装，桌面 / 浏览器可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
-adb install -r auraasl-core-1.34.apk
-adb install -r auraasl-shell-1.34.apk
-adb install -r auraasl-desktop-1.9.apk   # 可选：图形桌面（与核心同签名，已内置浏览器）
-adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器（仅安卓独立测试用）
+adb install -r auraasl-core-1.35.apk      # 1.35：PIXELRECT + aura-x11 / aura-gui 资产
+adb install -r auraasl-shell-1.34.apk     # 终端（未变，已装可跳过）
+adb install -r auraasl-desktop-1.10.apk   # 图形桌面（像素窗口局部更新 + 图形应用）
+adb install -r auraasl-browser-1.1.apk    # 可选：独立浏览器（仅安卓独立测试用）
 ```
 
 ### 三步开始
@@ -47,12 +47,13 @@ adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器（仅安卓�
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
 
-### AuraASL 桌面 1.9（图形化第十步：全局界面缩放 0.80）
+### AuraASL 桌面 1.10（图形化第十一步：像素窗口局部更新 + 图形应用）
 
 打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口与文件窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用；文件浏览读写的也是核心里的真实 rootfs）：
 
 - **直接触控（不显示鼠标指针）**：单指轻点 = 左键（点 Dock 开应用、点桌面图标、点窗口 × 关闭、点文件网格 / 设置开关）；单指按住窗口标题栏拖动 = 移动窗口。
 - **全局界面缩放（1.9）**：桌面所有自绘尺寸统一以「系统 density × 0.80」为基准（常量 `Ui.UI_SCALE`，桌面顶栏 / Dock / 桌面图标 / 窗口标题栏 / 正文与终端字体 / 图标 / 分体键盘 / 内嵌浏览器 Chrome 顶栏与窗口边距都按它计算），比 1.8 整体小一档；真机上若还想更小 / 更大，只改这一个系数即可（改完重出预览图与 APK）。网页内容本身由 WebView 渲染，不受此系数影响。
+- **图形应用窗口（1.10）**：像素窗口的帧缓存改为可变 `Bitmap`，显示服务新增 `PIXELRECT <id> <x> <y> <w> <h> <b64>` 局部更新（单块 ≤ 131072 像素）；桌面收到后只改写对应矩形并直接按目标矩形缩放绘制，不再整帧 base64 或重建缩放位图。rootfs 里运行 `aura-gui code .`（见下节）即可在桌面里打开 VS Code 等 X11 应用；其余交互与 1.9 相同。
 - **长按拖动图标**：按住桌面图标约 0.4 秒拿起（图标放大浮起 + 轻震），拖动摆放位置，松手记住（SharedPreferences 持久化，限制在 Dock 右侧桌面区域内）。
 - **双指滚轮**：两根手指在屏幕上同时上下滑动 = 鼠标滚轮，滚动最上层窗口的内容（终端历史输出、文本编辑器、文件网格）；滚动条会随位置移动，新输出 / 输入自动回到底部跟随。
 - **右上角「键盘」按钮**：按下后左右两侧滑出两块**半透明分体键盘**（1.5 起共 64 键：左半 `Esc 1-5 -` / `Tab QWERT [` / `Ctrl ASDFG ]` / `Shift ZXCVB` + 反斜杠 / `Alt` + 反引号 + 空格；右半 `6-0 = Del` / `YUIOP;'` / `HJKL,./` / `NM ←↑↓→` / `Home End PgUp PgDn 退格 回车`），Shift 出大写与 `!@#$%^&*()_+{}|:"<>?~`（锁存时键帽直接显示上档符号），Alt / Ctrl 锁存管下一个键；左右手可同时按；按钮变橙色「收起」，再点一次收起回到触控桌面。键盘面板只占屏幕下方约 47% 高度，键帽缩小为约 44×28dp，不再遮挡大半屏幕。
@@ -64,10 +65,36 @@ adb install -r auraasl-browser-1.1.apk   # 可选：独立浏览器（仅安卓�
 - **终端长按选择文本（1.2）**：在终端内容区长按约 0.42 秒（轻震）选中按点所在的词（点在空白选中单格），不松手拖动可跨行扩展 / 反向选择；松手保留橙色高亮选区并浮出「复制 / 全选 / 取消」操作条：复制写入系统剪贴板并提示「已复制 N 个字符」，全选整段（含回滚历史），取消 / 点别处 / 返回键清除选区。选区按文档行列锚定，滚轮回滚、新输出刷新与键盘改变行数都不会跑偏。
 - **文件浏览核心 rootfs（1.3）**：点 Dock「文件」打开**主目录 `/root`**，4 列网格展示真实条目（文件夹 / 折角文档图标 + 名称 + 大小，隐藏 `.bashrc` 等点文件）：`Desktop / Documents / Downloads / Music / Pictures / Videos` 由核心在 rootfs 里自动补建，另有虚拟入口「共享文件夹」（→ 手机 `内部存储/AuraASL`，Linux 里即 `/mnt/phone`）；点文件夹进入、点路径条或「上一级」回上级（按返回键也能回上一级，最终可看到 `/` 的 bin/boot/etc/usr…）；双指滚轮滚动网格，路径条右侧显示项目数；读取失败显示原因并可点按重试。
 - **打开与保存文本（1.3）**：点文本文件（≤ 512 KB，最多读取 256 KB）在内置文本编辑器打开，编辑器标题与顶部显示文件名 / 路径，右上角橙色「保存」按钮写回 rootfs 并提示「已保存 文件名（大小）」；二进制文件或过大文件给出轻提示。终端里 `cd ~/Downloads && echo hi > a.txt` 新建的文件，在文件窗口点一下就能看到并打开。
-- **显示服务 · 外部客户程序窗口（1.4）**：核心在 `127.0.0.1` 开放本地窗口协议（端口写在 rootfs 的 `run/aura/display.port` 等文件），rootfs 里的程序（以及同签名 Android 应用经 `IAuraCore.getDisplay()`）可让桌面创建**外部窗口**：文本网格窗口（按列 / 行排版）或 RGBA 像素帧窗口（等比缩放居中显示，适合后续接入 VS Code 等图形程序适配层）；点按 / 拖动内容区按客户坐标回传指针事件，分体键盘的字符与功能键回传按键事件，× 关闭或客户断开时互相关闭；核心自带静态示例客户端 `/usr/local/bin/aura-display`（`aura-display text` / `aura-display pixels` / `aura-display listen`）。
+- **显示服务 · 外部客户程序窗口（1.4；1.35 起支持局部更新与图形应用）**：核心在 `127.0.0.1` 开放本地窗口协议（端口写在 rootfs 的 `run/aura/display.port` 等文件），rootfs 里的程序（以及同签名 Android 应用经 `IAuraCore.getDisplay()`）可让桌面创建**外部窗口**：文本网格窗口（按列 / 行排版）或 RGBA 像素帧窗口（等比缩放居中显示）；1.35 起像素窗口支持 `PIXELRECT` 局部更新，配合 `aura-gui` / `aura-x11` 可直接跑 VS Code 等 X11 图形程序（见下节）。点按 / 拖动内容区按客户坐标回传指针事件，分体键盘的字符与功能键回传按键事件，× 关闭或客户断开时互相关闭；核心自带静态示例客户端 `/usr/local/bin/aura-display`（`aura-display text` / `aura-display pixels` / `aura-display listen`）。
 - **返回键逐层退出**：概览 → 选区 → 键盘 → 文件窗口上一级 → 最上层窗口 → 退出桌面。
 
-`dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图（共 35 张，均按 1.9 的 0.80 缩放重新渲染）：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器、长按拖图标、双指滚轮滚动、长按选词 / 拖动扩展 / 复制 / 全选 / 取消选区、文件主目录 / Downloads / 打开文本 / 保存 / 共享文件夹 / 根文件系统、外部像素窗口 / 拖动标题栏 / 外部文本网格窗口 / 关闭外部窗口，以及 1.7 的**内嵌浏览器窗口**（起始页、example.com 含示例扩展徽标、扩展管理、规则编辑、地址栏编辑、键盘展开时窗口贴合键盘上方的紧凑顶栏）。
+`dist/desktop-preview/` 里是用宿主端渲染工具（见“构建”）截出的各状态效果图（共 35 张，均按 1.9 的 0.80 缩放重新渲染）：桌面、终端、分体键盘、输入、窗口拖动、概览、编辑器、长按拖图标、双指滚轮滚动、长按选词 / 拖动扩展 / 复制 / 全选 / 取消选区、文件主目录 / Downloads / 打开文本 / 保存 / 共享文件夹 / 根文件系统、外部像素窗口 / 拖动标题栏 / 外部文本网格窗口 / 关闭外部窗口，以及 1.7 的**内嵌浏览器窗口**（起始页、example.com 含示例扩展徽标、扩展管理、规则编辑、地址栏编辑、键盘展开时窗口贴合键盘上方的紧凑顶栏）；其中外部像素窗口（第 26 张）与 1.10 图形应用窗口走同一渲染路径，可作观感参考。
+
+### 图形应用（X11 / VS Code；核心 1.35 + 桌面 1.10）
+
+让需要图形桌面的 Linux 程序（VS Code、GIMP、xterm 等）在 AuraASL 桌面里以像素窗口运行。**桌面必须在前台**，在桌面里的终端窗口执行（终端 App 也可以，但桌面会被切到后台看不到窗口）：
+
+```bash
+# 首次：aura-gui 会提示用 apt 自动安装 xvfb / x11vnc（约数十 MB，需联网）
+# 也可提前手动装：
+#   apt-get update && apt-get install -y --no-install-recommends \
+#       xvfb x11vnc x11-xkb-utils xkb-data x11-xserver-utils
+
+# 安装 VS Code（arm64，示例；本版本不内置）
+apt update && apt install -y wget
+wget -O /tmp/code.deb https://update.code.visualstudio.com/latest/linux-deb-arm64/stable
+apt install -y /tmp/code.deb
+
+# 在桌面窗口里打开 VS Code（当前目录）
+cd ~/项目 && aura-gui code .
+```
+
+- **`aura-gui` 启动脚本**（`/usr/local/bin/aura-gui`，资产源 `tools/aura-x11/aura-gui.sh`）：`aura-gui [--size WxH] [--title 标题] [--scale N] [--no-install] <命令> [参数…]`。默认虚拟屏幕 1280×800（宽 240..2560、高 180..1600、总像素 ≤ 200 万）；缺 `Xvfb` / `x11vnc` 时交互提示 apt 安装（`--no-install` 或非交互时只报错退出）；选空闲 X 显示号 20..59 与 VNC 端口 5901..5959（每个实例独立）；用 `setsid` 启动应用，退出或桌面关窗时结束应用进程组并清理 Xvfb / x11vnc；日志 `/tmp/aura-gui-*.log`。对 `code / code-insiders / code-oss / codium / cursor / electron / google-chrome / chromium` 等自动追加 `--no-sandbox --disable-gpu --disable-dev-shm-usage --force-device-scale-factor=2`（`--scale 1.5` 调小界面、`--scale 1` 关闭，Xvfb 下软件渲染）。
+- **`aura-x11` 桥**（静态 aarch64，APK assets → `/usr/local/bin/aura-x11`，源码 `tools/aura-x11/aura-x11.c`）：读显示服务端口 → `HELLO` / `CREATE PIXELS`；连接 `127.0.0.1` 上 `x11vnc` 的 RFB 3.8（无密码），发 `SetPixelFormat`（32bpp / 24 depth / 小端 true-color，红 16 绿 8 蓝 0）与 `SetEncodings`（仅 Raw），请求增量 `FramebufferUpdate`，把原始矩形转 RGBA 后按 256×256 分块用 `PIXELRECT` 推送（首帧整屏）；反向读显示服务 `INPUT`：指针按下 / 移动 / 抬起与按钮掩码 → RFB `PointerEvent`，字符按 Unicode keysym、键名（Enter / Backspace / Left…）按 X keysym、Ctrl / Shift / Alt 组合拆成“修饰键按下 → 键 → 修饰键抬起”。桌面关窗发 `CLOSED` 后桥退出 0。
+- **显示服务 `PIXELRECT`（核心 1.35）**：`PIXELRECT <id> <x> <y> <w> <h> <base64(rgba)>` 只能更新已用 `PIXELS` 建过帧的像素窗口；校验坐标 / 尺寸 / 连接归属 / 越界 / 长度（`w*h*4`）/ 单块 ≤ 131072 像素（512 KB），成功回 `OK`、失败回中文 `ERR`；`IAuraDisplay.aidl` 新增 `setPixelsRect(int id, int x, int y, int width, int height, in byte[] rgba)`（核心 / 桌面 / 终端三份同步）。核心启动 / 新建会话时 `RootfsManager.ensureGuiBridge()` 把 `aura-x11` 与 `aura-gui` 装到 rootfs `/usr/local/bin`（带版本标记、`chmod 0755`）。
+- **桌面像素窗口（1.10）**：`DeskWindows` 保留 `int[] clientPixels` 帧缓存与可变 `Bitmap`，`setClientPixelsRect` 只写对应矩形并 `setPixels`，删除整张缩放位图缓存，绘制直接用 `drawBitmap(bitmap, src, dst, null)` 按目标矩形缩放；`DesktopDisplay.setPixelsRect` → `DesktopView.extSetPixelsRect`（post 主线程）→ `DeskWindows.setClientPixelsRect`。
+- **输入与交互**：点窗口内容 = 鼠标左键并按下 / 拖动 / 抬起；分体键盘的字符、回车、退格、方向、Home / End、Esc、Ctrl / Shift / Alt 组合送进当前窗口；标题栏拖动与 × 关闭沿用外部窗口；双击 / 滚轮 / 右键暂无映射。
+- **边界**：无真机环境——release 构建、宿主协议单测（`tools/aura-x11/test_bridge.py`：假显示服务 + 假 RFB）、真实 Xvfb + x11vnc 端到端（`tools/aura-x11/test_e2e_host.py`）均已通过，但**手机 rootfs 里 apt 安装、VS Code 实际帧率与输入、Electron 在应用沙箱内的稳定性需实机验证**；软件渲染、无 GPU；无剪贴板共享 / 无声音 / 无文件拖放；单指指针（无右键 / 滚轮）；非 Electron 应用不加额外参数，1280×800 下可能偏小；桌面必须在前台且窗口不能超出空闲显示号 / VNC 端口范围；VS Code 等程序与 Xvfb / x11vnc 需自行在 rootfs 里 apt 安装。
 
 ### 桌面内嵌浏览器（桌面 1.7）
 
@@ -235,6 +262,8 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `core/src/test/test_elf.c`：exec 计划构建测试（一次 open 探测、字符串池一次写入、脚本嵌套 ld.so、超长 argv 回退）
 - `core/src/test/bench_layers.c`：分层基准（读串、线程状态查找、exec argv 批量读写，仅打印）
 - `tools/termtest/.../SnapshotTest.java`：终端快照与回滚定位（纯 JVM）
+- `tools/displaybridge-test/.../DisplayBridgeHostTest.java`：显示服务协议宿主测试（HELLO / PING / 文本与像素窗口 / 连接隔离 / 断线清理，以及 1.35 的 12 项 `PIXELRECT` 用例：建帧后整块更新、参数与应答、越界 / 负坐标 / 长度不符 / 零尺寸 / 超 131072 像素、跨连接拒绝、已关闭窗口拒绝、文本窗口拒绝）
+- `tools/aura-x11/`：图形应用支持——`test_bridge.py` 用假显示服务 + 假 RFB 服务验证 RFB 握手指令与像素格式、Raw 矩形按 256×256 分块成 `PIXELRECT` 后的 RGBA 颜色、指针 / 字符 / 键名 / Ctrl / Shift / Alt / 中文 keysym、`CLOSED` 退出；`test_e2e_host.py`（需宿主有 Xvfb / x11vnc / libX11）用真实 Xvfb + x11vnc + `aura-gui` 脚本 + 桥 + ctypes 画的 X11 窗口跑通画面到达、点击与按键被 X 收到、关窗后进程组清理
 - `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲（含打开文件 `setText`）、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界）、核心文件协议解析（转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果）、内嵌浏览器（地址归一化 `BrowserUrl.normalize`：自动补 https / 保留 http 与内置页 / 搜索 / 转义；`BrowserChromeLayout` 在 360~1000dp 宽 × 1~6 标签 × 普通 / 紧凑下标签互不重叠、窗口三键 / 导航三键 / 地址栏 / 扩展 / 菜单 / 5 个菜单项都在窗内且不互相压住，紧凑顶栏比普通矮 8dp 以上）、电脑网页 UA（Android 手机 UA → 保留 Chrome 版本并去掉 Android / Mobile 标记，空 UA / 无版本 / 空版本回退 120.0.0.0，桌面 JS 脚本含 userAgentData 修正）
 - `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层（含剪贴板桩）直接驱动真实的 `DesktopView`（终端用内存桩 `FakeTerminalBackend` 输出彩色内容，文件用内存桩 `FakeFileService` 模拟核心家目录 / 子目录 / 共享文件夹），逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out` 并打印复制的剪贴板文本与保存的文件路径，没有真机也能核对界面、长按选词 / 复制与文件浏览逻辑
 - `tools/guestfiles-test/`：宿主 JVM 直接跑核心 `GuestFiles`（主目录骨架 / 共享文件夹与 `/sdcard` 映射 / 越界符号链接拒绝 / 读截断 / 二进制 / 写文件）
@@ -256,6 +285,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 | 截屏/录屏 | 终端页允许截屏；旧版本受密码输入类型影响被系统当作安全键盘，现使用 `TYPE_NULL` 输入方式 |
 | 浏览器改写范围 | AuraASL 浏览器 1.1 起支持 Chrome/Firefox 扩展包（兼容层子集）；HTTPS POST 请求体、WebSocket / SSE / 视频流不改写；默认不启用本地 CA 的 MITM；系统 WebView 不支持 `PROXY_OVERRIDE` 时明文 HTTP 代理自动降级直连 |
 | 浏览器扩展子集 | 扩展 popup / options 仅作页面打开，不是可交互弹窗；`scripting`、`tabs.sendMessage`、`webRequest` 阻塞式 API、动态权限申请未实现；MV3 service worker 以隐藏后台页承载，无独立生命周期；DNR 不支持动态规则与 `queryTransform / upgradeScheme / tabIds` |
+| 图形应用（1.35） | 需在 rootfs 里用 apt 安装 `xvfb` / `x11vnc`（`aura-gui` 首次会提示自动装）及目标程序（如 VS Code arm64 deb）；软件渲染无 GPU、无剪贴板共享 / 声音 / 右键 / 滚轮，单指指针 + 分体键盘输入；桌面必须在前台，关窗即结束应用；无真机，帧率与输入待实机确认 |
 | 作业控制 | 最小实现：`Ctrl-Z`、`fg`、`bg`、`jobs` 与 `kill -STOP` 可用 |
 
 ## 排查问题
@@ -279,7 +309,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 | 现象 | 处理 |
 |---|---|
-| `cd /mnt/phone` 报 `No such file or directory` | 确认核心 APK 为 1.34，覆盖安装后彻底结束两个 App 并新建会话 |
+| `cd /mnt/phone` 报 `No such file or directory` | 确认核心 APK 为 1.35，覆盖安装后彻底结束两个 App 并新建会话 |
 | `ping` 能解析域名，`git` / `curl` 报 `Could not resolve host` | DNS 服务器不可达或超时，修改 `/etc/resolv.conf`（见“已知限制”中的 DNS 一条） |
 | 迁移后 `codebuddy` 等命令 `command not found` | 核心界面点「补回旧版缺少的文件（npm 等）」，并确认 `/root/.bashrc` 中 PATH 未被覆盖 |
 | 终端整页无输出 | 查看 4 秒后屏幕上的核心日志，或按第「排查问题」中的 logcat 过滤查看 |
@@ -287,7 +317,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 / 终端 **1.34**、桌面 **1.9**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 **1.35**、终端 **1.34**、桌面 **1.10**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -311,7 +341,8 @@ core/                                  AuraASL 核心 APK
     elf.c                              PT_INTERP / shebang 解析与 exec 计划
     session.c                          spawn 队列 / PTY / 会话生命周期
     log.c                              logcat + 进程内日志环形缓冲区
-    jni.c                              JNI 绑定
+    jni.c                              JNI 绑定（构建串 AuraASL/1.35）
+  src/main/assets/                     打包进 APK 的 rootfs 文件：auraasl-init / aura-display / aura-x11 / aura-gui
   src/test/                            host 侧单元测试与基准
 
 shell/                                 AuraASL 终端 APK
@@ -323,7 +354,7 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-desktop/                               AuraASL 桌面 APK（1.9：1.45 全局界面缩放 0.80；1.44 内嵌浏览器默认电脑网页；1.43 内嵌 Chrome 风格浏览器窗口；1.42 Dock / 概览接入浏览器）
+desktop/                               AuraASL 桌面 APK（1.10：1.46 像素窗口 PIXELRECT 局部更新 + 图形应用；1.45 全局界面缩放 0.80；1.44 内嵌浏览器默认电脑网页；1.43 内嵌 Chrome 风格浏览器窗口）
   src/main/java/com/AuraASL/desktop/
     DesktopActivity.java               横屏全屏沉浸入口：FrameLayout 底层 DesktopView、上层内嵌浏览器窗口；返回键逐层退出 + 退出时关闭会话
     DesktopView.java                   桌面总装：顶栏 / Dock（6 应用，含浏览器入口）/ 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动（浏览器可见时输入优先路由给它）
@@ -336,7 +367,7 @@ desktop/                               AuraASL 桌面 APK（1.9：1.45 全局界
     BrowserInternalPages.java          内置页面 aura.internal：扩展管理 / 规则编辑 / 安装确认与动作分发
     BrowserUrl.java                    地址栏输入归一化（补 https / 搜索 / 保留协议，纯 Java，可单测）
     BrowserDesktopMode.java            电脑网页模式：手机 UA → 桌面 Linux Chrome UA（保留内核版本）+ 桌面客户端提示 JS（纯 Java，可单测）
-    DeskWindows.java                   窗口管理与内置应用（真实文件浏览 / 真实终端 / 文本编辑器并保存 / 设置 / 关于）+ 终端文本选择与复制浮条
+    DeskWindows.java                   窗口管理与内置应用（真实文件浏览 / 真实终端 / 文本编辑器并保存 / 设置 / 关于）+ 终端文本选择与复制浮条 + 像素窗口可变位图与 PIXELRECT 局部更新
     GuestFileService.java              文件数据接口（列目录 / 读文本 / 写文本，核心与预览桩共用）
     GuestFileProto.java                核心文件行协议解析（纯 Java，可单测）
     CoreFileService.java               绑定 AuraASL 核心的异步文件服务（排队 / 超时 / 后台线程）
@@ -346,7 +377,7 @@ desktop/                               AuraASL 桌面 APK（1.9：1.45 全局界
     CoreTerminalBackend.java           绑定 AuraASL 核心：openSession + PTY 读/写线程 + resize
     CoreClient.java                    核心 AIDL 绑定（同 shell）
     ExternalInput.java                 外部客户窗口输入 / 关闭事件出口（纯 Java）
-    DesktopDisplay.java                IAuraDisplay 桌面实现：外部窗口创建 / 更新 / 关闭
+    DesktopDisplay.java                IAuraDisplay 桌面实现：外部窗口创建 / 更新 / 局部像素更新 / 关闭
     CoreDisplayService.java            向核心注册显示服务（绑定 / 重连 / 解绑）
     Pty.java                           窗口大小 ioctl（native）
     SplitKeyboard.java                 半透明分体键盘：双指同按、Shift/Ctrl 锁存、滑入滑出动画
@@ -387,11 +418,11 @@ browser/                               AuraASL 浏览器 APK（1.1：1.41 本地
 browserlib/                            桌面内含的浏览器内核模块（Android library）：直接编译 browser/src/main/java 与 assets，向桌面提供 BrowserCore
   build.gradle.kts / src/main/AndroidManifest.xml
 
-tools/                                 构建辅助（静态探针、系统调用表检查、终端测试、desktop 预览截图含内嵌浏览器效果图、显示桥测试、aura-display 示例客户端、浏览器宿主单测）
+tools/                                 构建辅助（静态探针、系统调用表检查、终端测试、desktop 预览截图含内嵌浏览器效果图、显示桥测试、aura-x11 图形桥与测试、aura-display 示例客户端、浏览器宿主单测）
 dist/                                  构建产物与发布包（dist/desktop-preview/ 为桌面效果图）
 CHANGELOG.md                           版本更新日志
 ```
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request：报告问题时请附上机型、Android 版本、APK 版本（`AuraASL/1.34` 构建串）以及相关 logcat 输出。
+欢迎提交 Issue 与 Pull Request：报告问题时请附上机型、Android 版本、APK 版本（`AuraASL/1.35` 构建串）以及相关 logcat 输出。

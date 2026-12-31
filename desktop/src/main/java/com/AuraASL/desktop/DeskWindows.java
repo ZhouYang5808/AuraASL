@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 
 import java.nio.charset.StandardCharsets;
@@ -91,8 +92,8 @@ final class DeskWindows {
         int clientId, clientKind, clientW, clientH;   // clientW/H：文本=列/行；像素=客户像素尺寸
         String clientName, clientTitle, clientText;
         ExternalInput clientSink;
-        Bitmap clientBitmap, clientScaled;
-        int clientScaledW, clientScaledH;
+        Bitmap clientBitmap;
+        int[] clientPixels;              // 1.35：保留 ARGB 帧缓存，局部更新直接改它再 setPixels
         // 最近一次绘制的客户内容几何（屏幕坐标 / 像素），用于把触控换算成客户坐标
         float clientPadX, clientPadY, clientCellW, clientCellH;
         float clientImgX, clientImgY, clientImgW, clientImgH;
@@ -287,11 +288,7 @@ final class DeskWindows {
                 try { w.clientBitmap.recycle(); } catch (Throwable ignored) { }
                 w.clientBitmap = null;
             }
-            if (w.clientScaled != null) {
-                try { w.clientScaled.recycle(); } catch (Throwable ignored) { }
-                w.clientScaled = null;
-            }
-            w.clientScaledW = w.clientScaledH = 0;
+            w.clientPixels = null;
             if (notifyClient && w.clientSink != null) {
                 try { w.clientSink.onClosed(w.clientId); } catch (Throwable ignored) { }
             }
@@ -433,22 +430,50 @@ final class DeskWindows {
             px[i] = (a << 24) | (r << 16) | (g << 8) | b;
         }
         try {
-            Bitmap bm = Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888);
+            // 注意：Bitmap.createBitmap(colors,...) 返回不可变位图，局部更新要用可变位图
+            Bitmap bm = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            bm.setPixels(px, 0, width, 0, 0, width, height);
             if (w.clientBitmap != null) {
                 try { w.clientBitmap.recycle(); } catch (Throwable ignored) { }
             }
-            if (w.clientScaled != null) {
-                try { w.clientScaled.recycle(); } catch (Throwable ignored) { }
-                w.clientScaled = null;
-            }
             w.clientBitmap = bm;
+            w.clientPixels = px;
             w.clientW = width;
             w.clientH = height;
-            w.clientScaledW = w.clientScaledH = 0;
             return true;
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * 像素窗口局部更新（1.35）：只把 RGBA 块写进已有帧的对应矩形（不重建位图、不重新解码全帧）。
+     * 这样图形应用（X11/VNC 桥）每次只推变化的小块，避免整帧 base64 + Binder 大事务。
+     */
+    boolean setClientPixelsRect(int id, int x, int y, int width, int height, byte[] rgba) {
+        Win w = findClient(id);
+        if (w == null || w.clientKind != CLIENT_PIXELS || w.clientBitmap == null || w.clientPixels == null) {
+            return false;
+        }
+        if (x < 0 || y < 0 || width < 1 || height < 1) return false;
+        int iw = w.clientW, ih = w.clientH;
+        if (iw < 1 || ih < 1 || x + width > iw || y + height > ih) return false;
+        if (rgba == null || rgba.length != width * height * 4) return false;
+        int[] px = w.clientPixels;
+        int k = 0;
+        for (int yy = 0; yy < height; yy++) {
+            int base = (y + yy) * iw + x;
+            for (int xx = 0; xx < width; xx++, k += 4) {
+                int r = rgba[k] & 0xFF, g = rgba[k + 1] & 0xFF, b = rgba[k + 2] & 0xFF, a = rgba[k + 3] & 0xFF;
+                px[base + xx] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+        try {
+            w.clientBitmap.setPixels(px, y * iw + x, iw, x, y, width, height);
+        } catch (Throwable t) {
+            return false;
+        }
+        return true;
     }
 
     /** 客户程序主动关闭（核心转来的 CLOSE 命令）：不再回调 onClosed，避免重复 CLOSED */
@@ -1814,28 +1839,14 @@ final class DeskWindows {
         if (bw < 1 || bh < 1) return;
         float sc = Math.min(ww / bw, hh / bh);
         int dw = Math.max(1, Math.round(bw * sc)), dh = Math.max(1, Math.round(bh * sc));
-        Bitmap img = w.clientBitmap;
-        if (dw != bw || dh != bh) {
-            if (w.clientScaled == null || w.clientScaledW != dw || w.clientScaledH != dh) {
-                if (w.clientScaled != null) {
-                    try { w.clientScaled.recycle(); } catch (Throwable ignored) { }
-                }
-                try {
-                    w.clientScaled = Bitmap.createScaledBitmap(w.clientBitmap, dw, dh, true);
-                } catch (Throwable t) {
-                    w.clientScaled = null;
-                }
-                w.clientScaledW = dw;
-                w.clientScaledH = dh;
-            }
-            if (w.clientScaled != null) img = w.clientScaled;
-        }
         float left = x + (ww - dw) / 2f, top = y + (hh - dh) / 2f;
         w.clientImgX = left;
         w.clientImgY = top;
         w.clientImgW = dw;
         w.clientImgH = dh;
-        c.drawBitmap(img, left, top, null);
+        // 1.35：直接画到目标矩形（不再每次局部更新都重建整张缩放位图）
+        c.drawBitmap(w.clientBitmap, new Rect(0, 0, bw, bh),
+                new Rect(Math.round(left), Math.round(top), Math.round(left) + dw, Math.round(top) + dh), null);
     }
 
     // ---------------- 设置 ----------------
@@ -1846,7 +1857,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.5 · 显示服务 · 补全键盘 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.10 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

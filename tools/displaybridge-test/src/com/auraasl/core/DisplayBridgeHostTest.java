@@ -33,6 +33,7 @@ public final class DisplayBridgeHostTest {
         final Map<Integer, String> titles = new HashMap<>();
         final Map<Integer, String> texts = new HashMap<>();
         final Map<Integer, int[]> pixels = new HashMap<>();
+        final ArrayList<String> rects = new ArrayList<>();
         final Map<Integer, Integer> kinds = new HashMap<>();
         int closeAllCount;
 
@@ -49,6 +50,10 @@ public final class DisplayBridgeHostTest {
         @Override public void setText(int id, String text) { texts.put(id, text); }
 
         @Override public void setPixels(int id, int w, int h, byte[] rgba) { pixels.put(id, new int[]{w, h, rgba.length}); }
+
+        @Override public void setPixelsRect(int id, int x, int y, int w, int h, byte[] rgba) {
+            rects.add(id + "|" + x + "," + y + "|" + w + "x" + h + "|" + rgba.length);
+        }
 
         @Override public void closeWindow(int id) { closed.add(String.valueOf(id)); cbs.remove(id); }
 
@@ -162,6 +167,30 @@ public final class DisplayBridgeHostTest {
         check(c.cmd("CLOSE " + id2).equals("OK"), "CLOSE 应答");
         check(fd.closed.contains(String.valueOf(id2)), "桌面收到 closeWindow");
         check(c.cmd("CLOSE " + id2).startsWith("ERR"), "重复 CLOSE 报错");
+
+        // 1.35 局部更新 PIXELRECT：必须先在像素窗口上 PIXELS 建帧，再按矩形更新
+        r = c.cmd("CREATE PIXELS 4 3 rect");
+        check(r.matches("OK \\d+"), "CREATE PIXELS(局部更新用例)：");
+        int idP = Integer.parseInt(r.substring(3));
+        byte[] full = new byte[4 * 3 * 4];
+        for (int i = 0; i < full.length; i++) full[i] = (byte) i;
+        check(c.cmd("PIXELS " + idP + " 4 3 " + Base64.getEncoder().encodeToString(full)).equals("OK"), "PIXELS 整帧");
+        byte[] block = new byte[2 * 2 * 4];
+        for (int i = 0; i < block.length; i++) block[i] = (byte) (0xF0 + i);
+        check(c.cmd("PIXELRECT " + idP + " 1 1 2 2 " + Base64.getEncoder().encodeToString(block)).equals("OK"), "PIXELRECT 应答");
+        check(!fd.rects.isEmpty() && fd.rects.get(fd.rects.size() - 1).equals(idP + "|1,1|2x2|16"), "PIXELRECT 参数：" + fd.rects);
+        check(c.cmd("PIXELRECT " + idP + " 3 0 2 1 " + Base64.getEncoder().encodeToString(new byte[8])).startsWith("ERR"), "局部块越界报错");
+        check(c.cmd("PIXELRECT " + idP + " -1 0 1 1 " + Base64.getEncoder().encodeToString(new byte[4])).startsWith("ERR"), "负坐标报错");
+        check(c.cmd("PIXELRECT " + idP + " 0 0 2 2 " + Base64.getEncoder().encodeToString(new byte[4])).startsWith("ERR"), "局部块长度不符报错");
+        check(c.cmd("PIXELRECT " + idP + " 0 0 0 0 " + Base64.getEncoder().encodeToString(new byte[0])).startsWith("ERR"), "零尺寸块报错");
+        check(c.cmd("PIXELRECT " + idP + " 0 0 512 257 " + Base64.getEncoder().encodeToString(new byte[4])).startsWith("ERR"), "超大局部块报错");
+        Client otherR = new Client(port);
+        check(otherR.cmd("PIXELRECT " + idP + " 0 0 1 1 " + Base64.getEncoder().encodeToString(new byte[4])).startsWith("ERR"), "跨连接局部更新被拒绝");
+        otherR.close();
+        check(c.cmd("CLOSE " + idP).equals("OK"), "关闭局部更新用例窗口");
+        check(c.cmd("PIXELRECT " + idP + " 0 0 1 1 " + Base64.getEncoder().encodeToString(new byte[4])).startsWith("ERR"), "已关闭窗口不可局部更新");
+        check(c.cmd("PIXELRECT " + id1 + " 0 0 1 1 " + Base64.getEncoder().encodeToString(new byte[4])).startsWith("ERR"), "文本窗口不接受 PIXELRECT");
+
 
         // 连接断开：核心清理它创建的窗口
         r = c.cmd("CREATE TEXT 20 4 bye");

@@ -815,6 +815,16 @@ public final class DesktopView extends View {
         });
     }
 
+    /** 像素窗口局部更新（1.35）：把客户 RGBA 块并入已有帧，只重绘该区域 */
+    public void extSetPixelsRect(final int id, final int x, final int y, final int width,
+                                 final int height, final byte[] rgba) {
+        if (rgba == null) return;
+        final byte[] copy = rgba;
+        post(() -> {
+            if (wins.setClientPixelsRect(id, x, y, width, height, copy)) invalidate();
+        });
+    }
+
     public void extCloseWindow(final int id) {
         post(() -> {
             wins.closeClientWindow(id);

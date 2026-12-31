@@ -134,6 +134,16 @@ public class Canvas {
         g.drawImage(bm.img, (int) x, (int) y, null);
     }
 
+    /** Android: Canvas.drawBitmap(Bitmap, Rect src, Rect dst, Paint)（缩放绘制） */
+    public void drawBitmap(Bitmap bm, Rect src, Rect dst, Paint pt) {
+        int sl = src == null ? 0 : src.left, st = src == null ? 0 : src.top;
+        int sr = src == null ? bm.getWidth() : src.right, sb = src == null ? bm.getHeight() : src.bottom;
+        Object old = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(bm.img, dst.left, dst.top, dst.right, dst.bottom, sl, st, sr, sb, null);
+        if (old != null) g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, old);
+    }
+
     public void drawText(String s, float x, float y, Paint pt) {
         g.setColor(col(pt.getColor()));
         Font f = pt.getTypeface().toAwt(pt.getTextSize());

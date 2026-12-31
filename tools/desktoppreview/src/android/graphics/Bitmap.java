@@ -33,6 +33,10 @@ public class Bitmap {
         return new Bitmap(out);
     }
 
+    public void setPixels(int[] pixels, int offset, int stride, int x, int y, int width, int height) {
+        img.setRGB(x, y, width, height, pixels, offset, stride);
+    }
+
     public void recycle() {}
     public int getWidth() { return img.getWidth(); }
     public int getHeight() { return img.getHeight(); }

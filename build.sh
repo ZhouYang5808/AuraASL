@@ -126,6 +126,16 @@ if command -v gcc >/dev/null 2>&1; then
   set +e
   timeout 60 /tmp/auraasl_bench
   set -e
+
+  # 图形应用桥（1.35）：假显示服务 + 假 RFB 服务，验证分块像素 / 指针键盘转换 / CLOSED 退出
+  if command -v python3 >/dev/null 2>&1; then
+    gcc -O1 -Wall -Wextra tools/aura-x11/aura-x11.c -o /tmp/auraasl_x11_bridge
+    timeout 60 python3 tools/aura-x11/test_bridge.py /tmp/auraasl_x11_bridge
+    # 端到端（可选）：真实 Xvfb + x11vnc + 桥 + 假显示服务 + 真 X11 窗口，验证画面 / 输入 / 关闭
+    if command -v Xvfb >/dev/null 2>&1 && command -v x11vnc >/dev/null 2>&1; then
+      timeout 90 python3 tools/aura-x11/test_e2e_host.py /tmp/auraasl_x11_bridge
+    fi
+  fi
 else
   echo "跳过 native 测试（没有 gcc）"
 fi
@@ -251,6 +261,12 @@ if [ -n "$INIT_CC" ]; then
   "$INIT_CC" -static -O2 -Wall -Wextra tools/aura-display/aura-display.c \
       -o core/src/main/assets/aura-display
   "$(dirname "$INIT_CC")/llvm-strip" core/src/main/assets/aura-display
+  # 图形应用支持（1.35）：aura-x11 桥（RFB ↔ 显示服务）+ aura-gui 启动脚本
+  "$INIT_CC" -static -O2 -Wall -Wextra tools/aura-x11/aura-x11.c \
+      -o core/src/main/assets/aura-x11
+  "$(dirname "$INIT_CC")/llvm-strip" core/src/main/assets/aura-x11
+  cp tools/aura-x11/aura-gui.sh core/src/main/assets/aura-gui
+  chmod 755 core/src/main/assets/aura-gui
   TLS_ALIGN=$(readelf -lW core/src/main/assets/auraasl-init | awk '/TLS/{print $NF}' | head -1)
   echo "    $(du -h core/src/main/assets/auraasl-init | cut -f1)  PT_TLS align=$TLS_ALIGN"
   # bionic 硬性要求 aarch64 的 PT_TLS 对齐 >= 64，错了直接在真机 abort
