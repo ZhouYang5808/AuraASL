@@ -255,6 +255,71 @@ int main(void) {
 
         CHECK(wpath_relativize("/data/rootfs/a/b/c", "/a/d", out, sizeof(out)), "relativize deep");
         CHECK(strcmp(out, "../d") == 0, "a/b/c -> %s", out);   /* 从 /a/b 到 /a/d */
+
+        /*
+         * 1.36：目标在 rootfs 之外（共享目录 / 内部存储 / /proc 穿透）时，
+         * 必须写翻译后的真实绝对路径 —— 相对路径爬不出 rootfs。
+         * 真机复现：apt 把 /mnt/phone/Download/code_..._arm64.deb 软链进
+         * /tmp/apt-dpkg-install-XXXXXX/096-code_...deb，dpkg stat 报 ENOENT。
+         */
+        strcpy(g_cfg.shared, "/storage/emulated/0/AuraASL");
+        strcpy(g_cfg.extstorage, "/storage/emulated/0");
+        CHECK(wpath_relativize("/data/rootfs/tmp/apt-dpkg-install-P0IiE1/096-code.deb",
+                               "/mnt/phone/Download/code.deb", out, sizeof(out)),
+              "relativize shared target should succeed");
+        CHECK(strcmp(out, "/storage/emulated/0/AuraASL/Download/code.deb") == 0,
+              "apt tmp symlink -> %s", out);
+        CHECK(wpath_relativize("/data/rootfs/tmp/l", "/sdcard/Download/a.deb", out, sizeof(out)),
+              "relativize sdcard target");
+        CHECK(strcmp(out, "/storage/emulated/0/Download/a.deb") == 0, "sdcard symlink -> %s", out);
+        CHECK(wpath_relativize("/data/rootfs/tmp/l", "/proc/self/fd/0", out, sizeof(out)),
+              "relativize proc target");
+        CHECK(strcmp(out, "/proc/self/fd/0") == 0, "proc symlink -> %s", out);
+        /* rootfs 内的目标仍写相对路径（chroot 语义不变） */
+        CHECK(wpath_relativize("/data/rootfs/tmp/l", "/usr/bin/mawk", out, sizeof(out)),
+              "relativize rootfs target");
+        CHECK(strcmp(out, "../usr/bin/mawk") == 0, "rootfs symlink still relative -> %s", out);
+        /* /dev/shm 重定向回 rootfs 内：仍按相对路径走，不能把真实路径写进链接 */
+        CHECK(wpath_relativize("/data/rootfs/tmp/l", "/dev/shm/x", out, sizeof(out)),
+              "relativize dev/shm target");
+        CHECK(strcmp(out, "../dev/shm/x") == 0, "/dev/shm symlink -> %s", out);
+        g_cfg.shared[0] = 0;
+        g_cfg.extstorage[0] = 0;
+    }
+
+    printf("[relativize symlink resolves]\n");
+    {
+        /*
+         * 端到端：按 wpath_relativize 产出的目标在宿主上真建软链，内核必须能
+         * stat 到共享目录里的文件（apt 的 /tmp/apt-dpkg-install-xxx/nnn-*.deb 就是这样）。
+         */
+        char out[WSL1_MAXPATH * 2];
+        const char *base = "/tmp/auraasl_symtest";
+        if (system("rm -rf /tmp/auraasl_symtest && mkdir -p /tmp/auraasl_symtest/rootfs/tmp /tmp/auraasl_symtest/shared/Download") != 0)
+            fprintf(stderr, "mkdir 准备失败\n");
+        FILE *f = fopen("/tmp/auraasl_symtest/shared/Download/code.deb", "wb");
+        if (f) { fputs("debdata", f); fclose(f); }
+        strcpy(g_cfg.rootfs, "/tmp/auraasl_symtest/rootfs");
+        strcpy(g_cfg.shared, "/tmp/auraasl_symtest/shared");
+        strcpy(g_cfg.extstorage, "/tmp/auraasl_symtest");
+        CHECK(wpath_relativize("/tmp/auraasl_symtest/rootfs/tmp/096-code.deb",
+                               "/mnt/phone/Download/code.deb", out, sizeof(out)),
+              "relativize shared target");
+        CHECK(strcmp(out, "/tmp/auraasl_symtest/shared/Download/code.deb") == 0,
+              "shared symlink target -> %s", out);
+        CHECK(symlink(out, "/tmp/auraasl_symtest/rootfs/tmp/096-code.deb") == 0, "symlink 创建失败");
+        struct stat st;
+        CHECK(stat("/tmp/auraasl_symtest/rootfs/tmp/096-code.deb", &st) == 0 && st.st_size == 7,
+              "dpkg 视角 stat 软链应成功（ENOENT 即真机那个报错）");
+        /* 相对路径写法确实会 ENOENT（反证修复有效） */
+        CHECK(symlink("../../mnt/phone/Download/code.deb", "/tmp/auraasl_symtest/rootfs/tmp/096-old.deb") == 0,
+              "旧写法 symlink");
+        CHECK(stat("/tmp/auraasl_symtest/rootfs/tmp/096-old.deb", &st) != 0,
+              "旧写法相对路径应找不到文件");
+        strcpy(g_cfg.rootfs, "/data/rootfs");
+        g_cfg.shared[0] = 0;
+        g_cfg.extstorage[0] = 0;
+        if (system("rm -rf /tmp/auraasl_symtest") != 0) { }
     }
 
     /*

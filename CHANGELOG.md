@@ -2,13 +2,29 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.15**（包名 `com.AuraASL.desktop`，1.51 图形化 · 修复 .deb 安装命令没执行（终端会话自动重连 + 等提示符再输入），versionCode 16）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
-- 核心构建串：`AuraASL/1.35 (built Dec 31 2026 12:03:11)`；终端仍为 `AuraASL/1.34`
+- 最新版本：核心 **1.36**（versionCode 36）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.15**（包名 `com.AuraASL.desktop`，1.51 图形化 · 修复 .deb 安装命令没执行（终端会话自动重连 + 等提示符再输入），versionCode 16）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 核心构建串：`AuraASL/1.36 (built Dec 31 2026 15:36:22)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.52 — 2026-12-31（核心 1.36：修复软链指向 /mnt/phone 共享目录时解析失败，apt 装本地 deb 最后一步 dpkg ENOENT）
+
+**现象（真机截图）：桌面 1.15 已经能自动等提示符并在终端里跑 `apt install -y /mnt/phone/Download/code_…_arm64.deb`，95 个依赖全部下载、解包、配置完成，最后装 code 本体时失败：**
+
+```
+dpkg: error: cannot stat pathname '/tmp/apt-dpkg-install-P0IiE1/096-code_1.151.1-1797642995_arm64.deb': No such file or directory
+E: Sub-process /usr/bin/dpkg returned an error code (2)
+```
+
+- **根因（翻译层符号链接相对化 bug）**：Ubuntu 24.04 的 apt 2.7 安装本地 deb 时用 `dpkg --recursive`，把每个 deb 在 `/tmp/apt-dpkg-install-XXXXXX/` 里建**符号链接**（`096-code_….deb -> /mnt/phone/Download/code_….deb`）再交给 dpkg。翻译层 `handle_symlink` 会把绝对目标改写成相对目标（避免内核按真实根解析跑出 rootfs）：`/mnt/phone/Download/code.deb` 被写成 `../../mnt/phone/Download/code.deb`。但 `/mnt/phone` 是直通宿主「内部存储/AuraASL」的虚拟路径，`rootfs/mnt/phone` 根本不存在，内核顺着相对链接找到的是 `rootfs/mnt/phone/...` → ENOENT。依赖包都来自 `/var/cache/apt/archives`（在 rootfs 内），相对路径正好落在 `rootfs/var/cache/...`，所以 001–095 正常，只有最后这个共享目录里的本地包失败，整批回滚。
+- **修复（`core/src/main/cpp/path.c` `wpath_relativize`）**：目标经 `wpath_redirect` 翻译后**不在 rootfs 里**（`/mnt/phone`、`/sdcard`、`/proc`、`/system`、`/dev` 等直通宿主真实路径）时，不再写相对路径，直接写翻译后的真实绝对路径，让内核按真实位置解析；`readlink` 出口的 `wpath_detranslate` 会把它还原成 `/mnt/phone/...`（或去掉 rootfs 前缀），guest 看到的仍是虚拟路径。rootfs 内的目标（含重定向回 rootfs 的 `/dev/shm`）保持原来的相对写法，chroot 语义不变。这一修同时解决「rootfs 里任何指向 `/mnt/phone` 的软链（`ln -s`、桌面文件管理器/编辑器等）一访问就 ENOENT」的问题。
+- **验证**：`test_path.c` 新增 11 项且 `ALL PASS`——`/mnt/phone` 目标输出宿主共享真实路径、`/sdcard` 同、`/proc` 穿透用绝对路径、rootfs 内目标仍相对、`/dev/shm` 仍相对；并做端到端用例：按修复后的字符串在宿主上真建软链并 `stat` 成功（旧相对写法确实 ENOENT，反证有效）。
+- **版本与产物**：核心升到 **1.36**（versionCode 36，仍为 debug 变体，会话首进程 `auraasl-init` 可正常 exec），`dist/auraasl-core-1.36.apk` 1056248 字节，SHA-256 `64451a14e53b3909a4e91e2838c5837a4377683dca595f03ba3dbc0ad769e36e`，构建串 `AuraASL/1.36 (built Dec 31 2026 15:36:22)`，可直接覆盖 1.35；桌面 1.15、终端 1.34、浏览器 1.1 未变。
+- **使用提示**：装 1.36 后（核心是后台服务，装完划掉核心/桌面最近任务或重启手机更稳妥）回桌面「文件 → 共享文件夹 → Download」再点 `code_…_arm64.deb` 用终端安装：依赖已装好的会跳过，apt 会把本地包软链进 /tmp 后由 dpkg 直接读共享目录里的 deb 本体；装完可执行 `code`。若 dpkg 提示状态异常可按提示跑 `dpkg --configure -a` / `apt -f install -y`。
+- **当前边界**：无真机环境——核心 1.36 的软链解析依赖你在真机重跑确认；另外 apt 会把 120 MB 的 deb 直接从共享目录读取解包，首次会稍慢。
 
 ## 1.51 — 2026-12-31（图形化 · 修复 .deb「用终端安装」只回显不执行：终端会话结束时自动重开 + 等 shell 提示符再敲命令：桌面 1.15）
 

@@ -598,13 +598,39 @@ void wpath_detranslate(char *buf)
  */
 int wpath_relativize(const char *linkpath, const char *target, char *out, size_t cap)
 {
-    char vlink[WSL1_MAXPATH], vtarget[WSL1_MAXPATH];
+    char vlink[WSL1_MAXPATH], vtarget[WSL1_MAXPATH], host[WSL1_MAXPATH * 2];
 
     if (!target || target[0] != '/') return 0;
 
     wpath_canon(linkpath, vlink, sizeof(vlink));
     wpath_detranslate(vlink);
     wpath_canon(target, vtarget, sizeof(vtarget));
+
+    /*
+     * 1.36：目标落在 rootfs 之外时，相对路径会指错地方。
+     *
+     * 相对化的前提是"目标也在 rootfs 里"，用 ".." 往上爬总能爬到。可
+     * /mnt/phone（宿主「内部存储/AuraASL」）、/sdcard、/proc、/system、
+     * /dev 都是重定向到宿主真实路径的，rootfs/mnt/phone 根本不存在，
+     * 从 rootfs/tmp/... 写 "../../mnt/phone/..." 只会得到 ENOENT。
+     *
+     * 真机症状：apt 安装本地 deb 时（apt 2.7 的 dpkg --recursive）把
+     * /mnt/phone/Download/code_..._arm64.deb 软链到
+     * /tmp/apt-dpkg-install-XXXXXX/096-code_..._arm64.deb，dpkg 一 stat 就
+     *   dpkg: error: cannot stat pathname '.../096-code_..._arm64.deb':
+     *   No such file or directory
+     * 依赖全装完（symlink 指向 /var/cache/apt/archives，在 rootfs 内）最后
+     * 一步才失败，于是整个安装回滚。
+     *
+     * 这些目标直接写翻译后的真实绝对路径，让内核按真实位置解析（读
+     * readlink 时出口 detranslate 会还原成 /mnt/phone/... 或去掉 rootfs
+     * 前缀）。rootfs 内的目标仍写相对路径，chroot 语义不变。
+     */
+    if (wpath_redirect(0, vtarget, host, sizeof(host))
+        && !already_in_rootfs(host, strlen(g_cfg.rootfs))) {
+        snprintf(out, cap, "%s", host);
+        return 1;
+    }
 
     /* 取 link 的目录部分 */
     char *slash = strrchr(vlink, '/');
