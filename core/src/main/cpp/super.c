@@ -307,9 +307,12 @@ struct tstate {
     int   expect;     /* seccomp 模式：下一个 syscall 出口停需要修正 */
     int   newborn;    /* 刚被 CLONE/FORK 自动 attach，第一个 SIGSTOP 是 attach 停 */
     int   fix_kind;
+    int   fix_xpid;   /* K_READLINK：0=不替换，-1=本进程，>0=该 pid 的逻辑 exe */
     int64_t fix_ret;
     uintptr_t fix_buf;
     uintptr_t fix_len;
+    char *exe;          /* 1.37：逻辑可执行文件路径（/proc/self/exe，guest 视角） */
+    char *exe_pending;  /* 本次 exec 成功后要换上的路径（入口记下，EXEC 事件生效） */
 };
 
 static struct tstate g_tids[MAX_TIDS];
@@ -359,6 +362,10 @@ static void ts_drop(pid_t tid)
     for (int i = 0; i < g_ts_hi; i++) {
         if (g_tids[i].tid != tid) continue;
         g_tids[i].tid = 0;
+        free(g_tids[i].exe);
+        g_tids[i].exe = NULL;
+        free(g_tids[i].exe_pending);
+        g_tids[i].exe_pending = NULL;
         if (g_ts_cache[h] == &g_tids[i]) g_ts_cache[h] = NULL;
         if (g_ts_nfree < MAX_TIDS) g_ts_free[g_ts_nfree++] = i;
         return;
@@ -533,6 +540,18 @@ static void handle_exec(pid_t tid, struct wsl1_regs *r, int idx)
     }
     if (!in[0]) return;
 
+    /*
+     * 1.37：每次 exec 入口先清掉上一次失败 exec 留下的 pending（否则某次
+     * 失败后旧 pending 可能被下一次无关的 exec 事件误当成新程序）。
+     */
+    {
+        struct tstate *ets = ts_get(tid, 0);
+        if (ets && ets->exe_pending) {
+            free(ets->exe_pending);
+            ets->exe_pending = NULL;
+        }
+    }
+
     wpath_translate_at(tid, dfd, in, out, sizeof(out));
 
     /* 读 tracee 的 argv（用于拼新的 argv）：指针数组 + 字符串都批量读回 */
@@ -577,6 +596,17 @@ static void handle_exec(pid_t tid, struct wsl1_regs *r, int idx)
                  plan.valid ? " (已替换 argv)" : "",
                  ac > 0 ? argv[0] : "-", ac > 1 ? argv[1] : "", ac > 2 ? argv[2] : "");
         remember_exec(in, plan.path, argv, ac);
+        /*
+         * 1.37：记下 guest 视角的逻辑 exe（动态程序是它自己而不是 ld.so），
+         * 出口 EXEC 事件时生效，供 readlink(/proc/self/exe) 使用。
+         */
+        if (plan.exe[0]) {
+            struct tstate *ets = ts_get(tid, 0);
+            if (ets) {
+                free(ets->exe_pending);
+                ets->exe_pending = strdup(plan.exe);
+            }
+        }
         if (plan.valid) {
             uintptr_t np = plan.path_addr ? plan.path_addr : wmem_str(tid, plan.path);
             if (np) {
@@ -739,6 +769,50 @@ static int fake_nlink_any(void);
 static int fake_nlink_take(const char *p);
 
 /*
+ * 1.37：/proc/self/exe 返回"真实执行的程序"。
+ *
+ * 这层为了避开内核按真实根打开 PT_INTERP，动态程序实际 exec 的是 ld.so
+ * （见 elf.c 顶部）。于是内核的 readlink("/proc/self/exe") 给出的是
+ * /usr/lib/.../ld-linux-aarch64.so.1，而真实 Linux 给的是程序本身。
+ * Electron/Chromium 用 dirname(/proc/self/exe) 当资源目录找 icudtl.dat，
+ * 拿到 ld.so 目录必然失败：
+ *   ERROR:base/i18n/icu_util.cc:232 Invalid file descriptor to ICU data received.
+ *   Trace/breakpoint trap
+ * 入口识别查询对象，出口直接写回 handle_event(EXEC) 记下的逻辑路径。
+ *
+ * 返回 1 命中；*out = 0 表示"本进程"，>0 表示指定 pid 的进程。
+ */
+static int proc_exe_target(const char *p, pid_t *out)
+{
+    if (!p) return 0;
+    if (!strcmp(p, "/proc/self/exe") || !strcmp(p, "/proc/thread-self/exe")) {
+        *out = 0;
+        return 1;
+    }
+    if (!strncmp(p, "/proc/self/task/", 16)) {
+        const char *q = p + 16;
+        if (*q >= '0' && *q <= '9') {
+            char *end = NULL;
+            long v = strtol(q, &end, 10);
+            if (v > 0 && end && !strcmp(end, "/exe")) { *out = 0; return 1; }
+        }
+        return 0;
+    }
+    if (!strncmp(p, "/proc/", 6)) {
+        const char *q = p + 6;
+        if (*q >= '0' && *q <= '9') {
+            char *end = NULL;
+            long v = strtol(q, &end, 10);
+            if (v > 0 && end && !strcmp(end, "/exe")) {
+                *out = (pid_t)v;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/*
  * 返回 1 表示该 syscall 需要一次出口停点做返回值/缓冲区修正。
  *
  * 两个热路径上的小气之处：
@@ -754,6 +828,7 @@ static int entry_stop(pid_t tid, struct tstate *ts)
     int need = 0;
 
     ts->fix_kind = K_NONE;            /* 先清，避免 getregs 失败时残留上一次的状态 */
+    ts->fix_xpid = 0;
     if (getregs(tid, &r)) return 0;
     nr = (long)r.regs[8];
     sp = spec_lookup(nr);
@@ -906,13 +981,23 @@ static int entry_stop(pid_t tid, struct tstate *ts)
         ts->fix_len = (uintptr_t)nr;
         need = 1;
         break;
-    case K_READLINK:
+    case K_READLINK: {
+        char lkp[WSL1_MAXPATH];
+        pid_t xpid = 0;
+        int is_exe = 0;
+
+        if (r.regs[sp->a1] &&
+            !wmem_readstr(tid, r.regs[sp->a1], lkp, sizeof(lkp)) &&
+            proc_exe_target(lkp, &xpid))
+            is_exe = 1;
         rewrite_path_arg(tid, &r, sp->a1);
         ts->fix_kind = K_READLINK;
         ts->fix_buf = r.regs[2];
         ts->fix_len = r.regs[3];
+        if (is_exe) ts->fix_xpid = (xpid == 0) ? -1 : (int)xpid;
         need = 1;
         break;
+    }
     default:
         break;
     }
@@ -1194,6 +1279,25 @@ static void exit_stop(pid_t tid, struct tstate *ts)
     }
     case K_READLINK: {
         long n = (long)r.regs[0];
+
+        if (ts->fix_xpid != 0 && ts->fix_buf && ts->fix_len > 0) {
+            const char *ex = NULL;
+            if (ts->fix_xpid < 0) ex = ts->exe;
+            else {
+                struct tstate *os = ts_get((pid_t)ts->fix_xpid, 0);
+                if (os) ex = os->exe;
+            }
+            if (ex && ex[0]) {
+                size_t cap = (size_t)ts->fix_len;
+                size_t len = strlen(ex);
+                if (len > cap) len = cap;
+                if (!wmem_write(tid, ts->fix_buf, ex, len)) {
+                    r.regs[0] = (uint64_t)len;
+                    setregs(tid, &r);
+                    break;
+                }
+            }
+        }
         if (n <= 0 || !ts->fix_buf) break;
         char buf[WSL1_MAXPATH];
         if (n >= (long)sizeof(buf)) n = (long)sizeof(buf) - 1;
@@ -1213,6 +1317,7 @@ static void exit_stop(pid_t tid, struct tstate *ts)
         break;
     }
     ts->fix_kind = K_NONE;
+    ts->fix_xpid = 0;
 }
 
 /* ---------------- 事件处理 ---------------- */
@@ -1232,6 +1337,11 @@ static void handle_event(pid_t tid, int event, struct tstate *ts)
                 cs->stage = 0;
                 cs->expect = 0;
                 cs->newborn = 1;   /* 它接下来会收到一个 attach 用的 SIGSTOP */
+                /* 1.37：子进程 / 线程继承父进程的逻辑 exe（fork 后未 exec 前不变） */
+                free(cs->exe);
+                cs->exe = (ts && ts->exe) ? strdup(ts->exe) : NULL;
+                free(cs->exe_pending);
+                cs->exe_pending = NULL;
             }
         }
         break;
@@ -1241,6 +1351,25 @@ static void handle_event(pid_t tid, int event, struct tstate *ts)
         if (log_should(&nexec, 12, 60))
             WLOG("exec 完成 tid=%d（newborn=%d，等它的 attach SIGSTOP）",
                  (int)tid, ts ? ts->newborn : -1);
+        /*
+         * 1.37：exec 真正成功才把入口记下的逻辑 exe 换成新程序。exec 失败
+         * 不会走到这个事件，旧 exe 保持不变（exe_pending 在下次 exec 入口清掉）。
+         */
+        if (ts) {
+            if (!ts->exe_pending && ptrace(PTRACE_GETEVENTMSG, tid, 0, &msg) == 0
+                && msg && (pid_t)msg != tid) {
+                struct tstate *os = ts_get((pid_t)msg, 0);
+                if (os && os != ts && os->exe_pending) {
+                    ts->exe_pending = os->exe_pending;
+                    os->exe_pending = NULL;
+                }
+            }
+            if (ts->exe_pending) {
+                free(ts->exe);
+                ts->exe = ts->exe_pending;
+                ts->exe_pending = NULL;
+            }
+        }
         /*
          * execve 的 syscall-exit 停并没有被 EXEC 事件停取代：事件解除后
          * 内核还会补一个 sig==SIGTRAP|0x80 的出口停（entry_stop 已经
@@ -1369,6 +1498,7 @@ static int handle_sigsys(pid_t pid, struct tstate *ts)
         ts->stage = 0;
         ts->expect = 0;
         ts->fix_kind = K_NONE;
+        ts->fix_xpid = 0;
     }
     /* 只打前若干条：glibc 每个线程都会碰一次，刷屏没有意义 */
     if (g_sigsys_hits < 8)

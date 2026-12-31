@@ -2,13 +2,32 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.36**（versionCode 36）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.15**（包名 `com.AuraASL.desktop`，1.51 图形化 · 修复 .deb 安装命令没执行（终端会话自动重连 + 等提示符再输入），versionCode 16）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
-- 核心构建串：`AuraASL/1.36 (built Dec 31 2026 15:36:22)`；终端仍为 `AuraASL/1.34`
+- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.15**（包名 `com.AuraASL.desktop`，1.51 图形化 · 修复 .deb 安装命令没执行（终端会话自动重连 + 等提示符再输入），versionCode 16）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 核心构建串：`AuraASL/1.37 (built Dec 31 2026 19:07:12)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.53 — 2026-12-31（核心 1.37：修复 `/proc/self/exe` 指向 ld.so，Electron / VS Code 启动报 `Invalid file descriptor to ICU data received`）
+
+**现象（真机截图）：VS Code arm64 已经装好，`code --no-sandbox …` 能跑到 Electron 的提权警告，随后崩溃：**
+
+```
+[0101/030247.985929:ERROR:base/i18n/icu_util.cc:232] Invalid file descriptor to ICU data received.
+Trace/breakpoint trap
+```
+
+- **根因（翻译层的 `/proc/self/exe` 语义偏差）**：这层为了绕开「内核按真实根打开 `PT_INTERP`」（`elf.c`），动态 ELF 实际 exec 的是 `ld-linux-aarch64.so.1`，程序自己只是 ld.so 的第一个参数。于是内核记下的可执行文件是 **ld.so**，guest 里 `readlink("/proc/self/exe")` 返回的是 `/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1`，而真实 Linux 返回的是 `/usr/share/code/code`。Chromium / Electron 在 Linux 上用 `dirname(readlink("/proc/self/exe"))` 当资源目录（`base::DIR_MODULE` → `DIR_ASSETS`），拿到 ld.so 目录去找 `icudtl.dat` 必然打不开 → `LoadIcuData(data_fd=无效)` 打印这句错误后 `CHECK` 崩溃（SIGTRAP）。同样的问题也会让 node（`process.execPath`）、CLI 类的 `argv` 自检程序拿到 ld.so。
+- **修复（`exec_plan.exe` + `tstate.exe` + readlink 出口替换）**：
+  - `elf.c`：`exec_plan` 新增 `exe[WSL1_MAXPATH]`，`exec_build_plan` 把 guest 视角的逻辑可执行文件路径算好——动态 ELF 是程序本身（经 `realpath` 解析掉符号链接再去掉 rootfs 前缀，如 `/usr/share/code/code`）、脚本是解释器（如 `/usr/bin/env`）、静态程序 / 宿主穿透程序是原路径。
+  - `super.c`：`handle_exec` 入口把 `plan.exe` 记进 `tstate.exe_pending`，`PTRACE_EVENT_EXEC` 真正成功时提升为 `tstate.exe`（exec 失败不会换）；`CLONE/FORK/VFORK` 子任务继承父进程的 `exe`；`ts_drop` 释放。
+  - `readlinkat` 拦截：入口认出 `/proc/self/exe`、`/proc/thread-self/exe`、`/proc/self/task/<tid>/exe`、`/proc/<pid>/exe`，出口直接把记录下来的逻辑路径写回 tracee 缓冲区（按 readlink 语义截断、返回真实长度），不再返回 ld.so 或被翻译过的宿主路径；其他 readlink 仍走原来的 detranslate。
+- **验证**：`test_elf.c` 新增 3 项断言（动态 ELF `plan.exe=/usr/bin/hello`、脚本 `plan.exe=/usr/bin/env`、缺失解释器 `/bin/missing`），host 版 `ELF PLAN PASS`；NDK 交叉编译 `super.c` / `elf.c` / `path.c` 无警告；`:core:assembleDebug` 通过，产物 versionCode 37 / 1.37 / `debuggable` / 同签名 `9a3c4075…07252c`，原生库构建串 `AuraASL/1.37 (built Dec 31 2026 19:07:12)`。
+- **版本与产物**：核心升到 **1.37**（versionCode 37，仍为 debug 变体），`dist/auraasl-core-1.37.apk` 1057396 字节，SHA-256 `ee8269424763eb1a0bb3331b8c7399ad4669ffcf59c6e749aa9b180089f38838`，可直接覆盖 1.36；桌面 1.15、终端 1.34、浏览器 1.1 未变。
+- **使用提示**：装 1.37 后划掉核心 / 桌面最近任务重开桌面。在终端里用 `code --no-sandbox --user-data-dir=/root/.vscode` 启动（root 下 Electron 要求同时给 `--no-sandbox` 和 `--user-data-dir=<目录>`，不能只写半截）。这次 `icudtl.dat` 能找到了，应该能看到 VS Code 窗口开起来；若还报别的错（GPU / 共享内存 / 缺库），把终端或窗口截图发我继续修。
+- **当前边界**：无真机环境——`/proc/self/exe` 的记录与替换需你实机确认；该修复只影响 glibc 动态程序的 `/proc/self/exe`，对静态程序 / 宿主 bionic 程序保持原样。
 
 ## 1.52 — 2026-12-31（核心 1.36：修复软链指向 /mnt/phone 共享目录时解析失败，apt 装本地 deb 最后一步 dpkg ENOENT）
 

@@ -246,6 +246,8 @@ int main(void)
               "动态 ELF plan 构建返回 0");
         check(plan.valid == 1, "动态 ELF plan.valid = 1");
         check(strcmp(plan.path, ldreal) == 0, "动态 ELF plan.path = 翻译后的 ld.so");
+        /* 1.37：/proc/self/exe 要回报逻辑程序路径，而不是 ld.so */
+        check(strcmp(plan.exe, "/usr/bin/hello") == 0, "动态 ELF plan.exe = 逻辑程序路径");
         check(plan.path_addr != 0, "动态 ELF plan.path_addr 非 0");
         if (plan.path_addr) {
             char got[PATH_MAX];
@@ -299,6 +301,7 @@ int main(void)
               "脚本 plan 构建返回 0");
         check(plan.valid == 1, "脚本 plan.valid = 1");
         check(strcmp(plan.path, ldreal) == 0, "脚本 plan.path = ld.so 真实路径");
+        check(strcmp(plan.exe, "/usr/bin/env") == 0, "脚本 plan.exe = 解释器路径");
         expect[n++] = host_interp;
         expect[n++] = "--library-path";
         expect[n++] = libexp;
@@ -327,6 +330,7 @@ int main(void)
               "缺失解释器脚本 plan 返回 0");
         check(plan.valid == 1, "缺失解释器脚本 plan.valid = 1");
         check(strcmp(plan.path, itrans) == 0, "缺失解释器脚本 plan.path = 翻译后的解释器");
+        check(strcmp(plan.exe, "/bin/missing") == 0, "缺失解释器脚本 plan.exe = 解释器虚拟路径");
         expect[n++] = "/bin/missing";
         expect[n++] = "arg1";
         expect[n++] = "/usr/bin/miss";

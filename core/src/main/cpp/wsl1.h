@@ -135,6 +135,7 @@ void wpath_sysctl_path(const char *in, char *out, size_t cap);
 /* ---------- 执行链 (elf.c) ---------- */
 struct exec_plan {
     char      path[WSL1_MAXPATH];  /* 要交给内核的（翻译后）路径 */
+    char      exe[WSL1_MAXPATH];   /* 1.37：guest 视角的逻辑可执行文件路径（/proc/self/exe 用） */
     uintptr_t argv_addr;           /* tracee 里的 argv 数组 */
     uintptr_t path_addr;           /* 非 0 = path 已随字符串池写在 tracee 栈里 */
     int       argc;

@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
 /*
  * elf.c - 执行链翻译
  *
@@ -34,6 +37,7 @@
 #include <errno.h>
 #include <elf.h>
 #include <sys/stat.h>
+#include <limits.h>
 #include "wsl1.h"
 #include "log.h"
 
@@ -228,6 +232,45 @@ static int virtualize(const char *s, char *out, size_t cap)
 }
 
 /*
+ * 1.37：记录 guest 视角的逻辑可执行文件路径（/proc/self/exe）。
+ *
+ * 动态程序实际是 ld.so 在跑（见顶部注释），内核记下的 exe 是 ld.so，
+ * 于是 readlink("/proc/self/exe") 返回 /usr/lib/.../ld-linux-aarch64.so.1。
+ * Chromium/Electron 用它的 dirname 当 DIR_ASSETS 找 icudtl.dat，直接失败：
+ *   ERROR:base/i18n/icu_util.cc:232 Invalid file descriptor to ICU data received.
+ *   Trace/breakpoint trap
+ * 这里从"真实宿主路径"反解出虚拟路径并解析掉符号链接，交给 super.c 在
+ * readlink 出口替换。
+ */
+static void plan_exe_copy(char *out, size_t cap, const char *s)
+{
+    size_t n;
+
+    if (!cap) return;
+    if (!s) { out[0] = 0; return; }
+    n = strlen(s);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, s, n);
+    out[n] = 0;
+}
+
+static void plan_exe_from_host(struct exec_plan *plan, const char *host, const char *orig)
+{
+    char real[WSL1_MAXPATH * 2];
+    const char *h = host;
+    size_t rl = strlen(g_cfg.rootfs);
+
+    if (host && realpath(host, real)) h = real;
+    if (h && rl && !strncmp(h, g_cfg.rootfs, rl) && (h[rl] == '/' || h[rl] == 0)) {
+        plan_exe_copy(plan->exe, sizeof(plan->exe), h);
+        wpath_detranslate(plan->exe);
+        return;
+    }
+    if (orig && orig[0] == '/') plan_exe_copy(plan->exe, sizeof(plan->exe), orig);
+    else if (h) plan_exe_copy(plan->exe, sizeof(plan->exe), h);
+}
+
+/*
  * exec argv 字符串池收集器。
  *
  * 以前每个字符串单独一次 wmem_str（一次 stack_alloc + 一次
@@ -406,6 +449,8 @@ static int plan_dynamic(pid_t tid, const char *ld_v, const char *prog_real,
      */
     virtualize(argv && argv[0] && argv[0][0] ? argv[0] : orig_v, v0, sizeof(v0));
 
+    plan_exe_from_host(plan, prog_real, orig_v);
+
     av_init(&a, tid);
     av_add(&a, ld_v);                          /* ld.so 自己的 argv[0]，仅用于显示 */
     av_add(&a, "--library-path");
@@ -448,6 +493,7 @@ static int plan_script(pid_t tid, const char *interp_v, const char *sarg,
     int ac, path_i, rc;
 
     wpath_translate(tid, interp_v, itrans, sizeof(itrans));
+    plan_exe_from_host(plan, itrans, interp_v);
 
     if (probe_exec(itrans, &st, iinterp, sizeof(iinterp), NULL, 0) == PROBE_DYNAMIC) {
         char ld_real[WSL1_MAXPATH];
@@ -534,6 +580,7 @@ int exec_build_plan(pid_t tid, const char *orig, const char *translated,
     if (is_host_path(translated)) {
         if (stat(translated, &st) || !S_ISREG(st.st_mode)) return -1;
         snprintf(plan->path, sizeof(plan->path), "%s", translated);
+        plan_exe_from_host(plan, translated, orig);
         return 0;
     }
 
@@ -542,6 +589,7 @@ int exec_build_plan(pid_t tid, const char *orig, const char *translated,
 
     /* 默认：只翻译路径，argv 原样（静态 ELF / 非 ELF 都走这条） */
     snprintf(plan->path, sizeof(plan->path), "%s", translated);
+    plan_exe_from_host(plan, translated, orig);
 
     if (kind == PROBE_SCRIPT)
         return plan_script(tid, interp, sarg, orig, argv, plan);
