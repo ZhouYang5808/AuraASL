@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 1.35 / 终端 1.34 · 桌面 1.11 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 1.35 / 终端 1.34 · 桌面 1.12 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,20 +15,20 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）；1.8 起内嵌浏览器**默认按电脑网页加载**——WebView 改用桌面 Linux Chrome 的 User-Agent（保留内核 Chrome 版本）并配合宽视口 / 整页缩放，不再被站点识别成手机而返回手机版网页；1.9 起**桌面全局界面缩放为 0.80**——顶栏、Dock、桌面图标、窗口标题栏与正文、图标、分体键盘、内嵌浏览器顶栏全部按 80% 基准重算，整体小一档；1.10 起**可以运行需要图形桌面的 Linux 应用（VS Code 等）**——rootfs 里 `aura-gui code .` 拉起 Xvfb + x11vnc + 应用，核心自带静态桥 `aura-x11` 把画面按 `PIXELRECT` 局部推给桌面像素窗口并回传触控 / 键盘输入；1.11 起修复**内嵌浏览器本地代理超时 / `ERR_SOCKET_NOT_CONNECTED`**——CONNECT 隧道不再丢已读缓冲、域名多地址 IPv4 优先重试、等代理就绪后再创建 WebView 并加直连兜底
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）；1.8 起内嵌浏览器**默认按电脑网页加载**——WebView 改用桌面 Linux Chrome 的 User-Agent（保留内核 Chrome 版本）并配合宽视口 / 整页缩放，不再被站点识别成手机而返回手机版网页；1.9 起**桌面全局界面缩放为 0.80**——顶栏、Dock、桌面图标、窗口标题栏与正文、图标、分体键盘、内嵌浏览器顶栏全部按 80% 基准重算，整体小一档；1.10 起**可以运行需要图形桌面的 Linux 应用（VS Code 等）**——rootfs 里 `aura-gui code .` 拉起 Xvfb + x11vnc + 应用，核心自带静态桥 `aura-x11` 把画面按 `PIXELRECT` 局部推给桌面像素窗口并回传触控 / 键盘输入；1.11 起修复**内嵌浏览器本地代理超时 / `ERR_SOCKET_NOT_CONNECTED`**——CONNECT 隧道不再丢已读缓冲、域名多地址 IPv4 优先重试、等代理就绪后再创建 WebView 并加直连兜底；1.12 起**内嵌浏览器支持下载**——http / https（含重定向）与 `data:` 链接真正保存文件到手机共享文件夹「内部存储/AuraASL/Download」（Linux 里即 `/mnt/phone/Download`），首次下载申请存储权限
 - **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效。1.41 起（浏览器 1.1）内置 **WebExtensions 兼容层**：安装 `.zip / .crx / .xpi` 扩展包，隔离世界注入内容脚本、隐藏后台 WebView 承载 background / service worker，`chrome.*`（`browser.*`）基础 API，并把扩展 `declarativeNetRequest` 规则接入本地代理与 HTTPS 改写
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心为 1.35、终端仍为 1.34，桌面是独立应用 1.11，可单独安装，终端 / 文件 / 外部窗口 / 图形应用功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
+从 `dist/` 或 Release 附件下载 APK（核心为 1.35、终端仍为 1.34，桌面是独立应用 1.12，可单独安装，终端 / 文件 / 外部窗口 / 图形应用功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
 | `auraasl-core-1.35.apk` | AuraASL 核心（含显示服务与 `PIXELRECT`、图形应用桥 `aura-x11` / `aura-gui`） | `com.auraasl.core` |
 | `auraasl-shell-1.34.apk` | AuraASL 终端（本版未变） | `com.auraasl.shell` |
-| `auraasl-desktop-1.11.apk` | AuraASL 桌面（图形化第十二步：内嵌浏览器代理稳定性修复；含 1.10 像素窗口 `PIXELRECT` / 图形应用窗口、全局界面缩放 0.80、内嵌浏览器、Chrome 风格窗口、64 键分体键盘） | `com.AuraASL.desktop` |
+| `auraasl-desktop-1.12.apk` | AuraASL 桌面（图形化第十三步：内嵌浏览器支持下载到共享文件夹；含 1.11 代理稳定性修复、1.10 像素窗口 `PIXELRECT` / 图形应用窗口、全局界面缩放 0.80、内嵌浏览器、Chrome 风格窗口、64 键分体键盘） | `com.AuraASL.desktop` |
 | `auraasl-browser-1.1.apk` | AuraASL 浏览器（1.41：本地代理 + WebView 响应改写 + 扩展兼容层；安卓独立 UI，仅测试用，桌面 1.7 已内置同一内核） | `com.AuraASL.browser` |
 
 四个 APK 使用同一签名（核心与终端需同时安装，桌面 / 浏览器可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
@@ -36,7 +36,7 @@
 ```bash
 adb install -r auraasl-core-1.35.apk      # 1.35：PIXELRECT + aura-x11 / aura-gui 资产
 adb install -r auraasl-shell-1.34.apk     # 终端（未变，已装可跳过）
-adb install -r auraasl-desktop-1.11.apk   # 图形桌面（内嵌浏览器代理修复；含像素窗口局部更新 + 图形应用）
+adb install -r auraasl-desktop-1.12.apk   # 图形桌面（内嵌浏览器下载；含代理修复、像素窗口局部更新 + 图形应用）
 adb install -r auraasl-browser-1.1.apk    # 可选：独立浏览器（仅安卓独立测试用）
 ```
 
@@ -47,7 +47,7 @@ adb install -r auraasl-browser-1.1.apk    # 可选：独立浏览器（仅安卓
 2. 打开 **AuraASL 终端**，点「打开 Ubuntu 终端」，出现 `root@auraasl:~#`。
 3. 先执行 `apt update`，之后即可 `apt install <包名>`。
 
-### AuraASL 桌面 1.11（图形化第十二步：内嵌浏览器代理稳定性修复）
+### AuraASL 桌面 1.12（图形化第十三步：内嵌浏览器下载）
 
 打开 **AuraASL 桌面** 即进入横屏全屏的仿 Ubuntu 24.04 GNOME 桌面。桌面本身可独立启动，但**终端窗口与文件窗口需要绑定「AuraASL 核心」**（与核心同签名，安装核心并装好 Ubuntu rootfs 后即可用；文件浏览读写的也是核心里的真实 rootfs）：
 
@@ -55,6 +55,7 @@ adb install -r auraasl-browser-1.1.apk    # 可选：独立浏览器（仅安卓
 - **全局界面缩放（1.9）**：桌面所有自绘尺寸统一以「系统 density × 0.80」为基准（常量 `Ui.UI_SCALE`，桌面顶栏 / Dock / 桌面图标 / 窗口标题栏 / 正文与终端字体 / 图标 / 分体键盘 / 内嵌浏览器 Chrome 顶栏与窗口边距都按它计算），比 1.8 整体小一档；真机上若还想更小 / 更大，只改这一个系数即可（改完重出预览图与 APK）。网页内容本身由 WebView 渲染，不受此系数影响。
 - **图形应用窗口（1.10）**：像素窗口的帧缓存改为可变 `Bitmap`，显示服务新增 `PIXELRECT <id> <x> <y> <w> <h> <b64>` 局部更新（单块 ≤ 131072 像素）；桌面收到后只改写对应矩形并直接按目标矩形缩放绘制，不再整帧 base64 或重建缩放位图。rootfs 里运行 `aura-gui code .`（见下节）即可在桌面里打开 VS Code 等 X11 应用；其余交互与 1.9 相同。
 - **内嵌浏览器网络修复（1.11）**：修桌面内嵌浏览器偶尔长时间超时 / 报 `net::ERR_SOCKET_NOT_CONNECTED`——（1）`LocalProxy` 的 CONNECT 隧道改回沿用读取请求头的缓冲流转发，不再丢掉与 CONNECT 同包到达的首段数据（旧版在宿主单测里直接超时失败）；（2）域名连接改为 IPv4 优先、逐地址 5 秒重试（DNS 6 秒超时、总预算 15 秒），不再死等第一个可能是 IPv6 的地址 15 秒；（3）桌面等 `setProxyOverride` 回调完成后再创建浏览器窗口与 WebView（WebView 会锁定创建时的代理配置），`ProxyConfig` 增加直连兜底。核心 / 终端 / 浏览器版本不变。
+- **内嵌浏览器下载（1.12）**：每个标签 WebView 注册 `DownloadListener`，点下载链接 / 下载按钮真正保存文件。首次下载弹出存储权限申请，授权后存到手机「内部存储/AuraASL/Download」（Linux 里即 `/mnt/phone/Download`，可直接 `apt install /mnt/phone/Download/xxx.deb`）；拒绝授权则回退到应用专属下载目录并在提示里给出完整路径。后台线程用 `HttpURLConnection` 下载（带当前页 Cookie 与桌面 UA），手动跟随最多 5 次重定向，文件名优先取最后一跳 `Content-Disposition`（支持 `filename*` 中文名）→ 其次监听器给的 `Content-Disposition` → 最后 URL 路径末段；自动清洗非法字符、重名加 ` (1)`、先写 `.part` 再改名；支持 `data:` URL，`blob:` 链接暂不支持。开始 / 完成 / 失败均有 Toast 提示（完成时写明手机与 Linux 两侧路径）。
 - **长按拖动图标**：按住桌面图标约 0.4 秒拿起（图标放大浮起 + 轻震），拖动摆放位置，松手记住（SharedPreferences 持久化，限制在 Dock 右侧桌面区域内）。
 - **双指滚轮**：两根手指在屏幕上同时上下滑动 = 鼠标滚轮，滚动最上层窗口的内容（终端历史输出、文本编辑器、文件网格）；滚动条会随位置移动，新输出 / 输入自动回到底部跟随。
 - **右上角「键盘」按钮**：按下后左右两侧滑出两块**半透明分体键盘**（1.5 起共 64 键：左半 `Esc 1-5 -` / `Tab QWERT [` / `Ctrl ASDFG ]` / `Shift ZXCVB` + 反斜杠 / `Alt` + 反引号 + 空格；右半 `6-0 = Del` / `YUIOP;'` / `HJKL,./` / `NM ←↑↓→` / `Home End PgUp PgDn 退格 回车`），Shift 出大写与 `!@#$%^&*()_+{}|:"<>?~`（锁存时键帽直接显示上档符号），Alt / Ctrl 锁存管下一个键；左右手可同时按；按钮变橙色「收起」，再点一次收起回到触控桌面。键盘面板只占屏幕下方约 47% 高度，键帽缩小为约 44×28dp，不再遮挡大半屏幕。
@@ -111,7 +112,7 @@ cd ~/项目 && aura-gui code .
 - **复用的内核能力**：进程内本地代理 `127.0.0.1` 随机端口 + `ProxyController` 把 WebView 指向代理（明文 HTTP 请求 / 响应 / 正文改写；HTTPS GET/HEAD 由 `BrowserWebViewClient` 拦截重发改写）；默认规则来自 `assets/default_rules.txt`；扩展兼容层（安装 `.zip / .crx / .xpi`、隔离世界内容脚本、隐藏后台页、`chrome.*` 基础 API、DNR 规则接入代理）与独立浏览器 1.1 相同。
 - **内置页面**：虚拟域名 `https://aura.internal` 承载原本的独立 Activity——`/extensions` 扩展管理（选择扩展包 / 安装示例扩展 / 启停 / 卸载，安装前有确认页列出名称、版本、权限）、`/rules` 规则编辑（保存即热更新、语法错误中文提示、恢复默认）、`/confirm-install` 安装确认。选扩展包走系统文件选择器（`ACTION_OPEN_DOCUMENT`，上限 32 MB）。
 - **独立浏览器 APK 的去向**：`auraasl-browser-1.1.apk` 仍保留，作为安卓独立 UI 的测试壳（与本版本共用同一 `BrowserCore`，功能不变）；桌面 1.7 的 `AndroidManifest` 已移除对它的 `<queries>` 可见性，也不再 `startActivity`。
-- **1.7 边界**：无真机环境，内嵌浏览器只做了 release 编译、宿主 JVM 单测与预览机渲染核对，**键盘向网页注入输入、扩展安装、代理改写是否在真机 WebView 上全部生效需实机验证**；不支持弹出新窗口（未开启多窗口支持，`target=_blank` 可能无响应）；不支持下载；不支持 HTTPS POST / 任意响应体 MITM（仍与 1.0 / 1.1 相同仅 GET/HEAD）；扩展兼容层能力子集不变；窗口内容区是真实 WebView，桌面截屏工具无法截 WebView 内容，预览图里的页面区为模拟绘制。
+- **1.7 边界**：无真机环境，内嵌浏览器只做了 release 编译、宿主 JVM 单测与预览机渲染核对，**键盘向网页注入输入、扩展安装、代理改写是否在真机 WebView 上全部生效需实机验证**；不支持弹出新窗口（未开启多窗口支持，`target=_blank` 可能无响应）；下载见 1.12（保存在共享文件夹，`blob:` 链接不支持）；不支持 HTTPS POST / 任意响应体 MITM（仍与 1.0 / 1.1 相同仅 GET/HEAD）；扩展兼容层能力子集不变；窗口内容区是真实 WebView，桌面截屏工具无法截 WebView 内容，预览图里的页面区为模拟绘制。
 
 ### AuraASL 浏览器 1.0（浏览器第一步）
 
@@ -269,7 +270,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 - `desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java`：分体键盘几何（2400×1080 / 2340×1080 / 1920×1200 / 3200×1440 下不重叠、在面板内、命中正确）、文本缓冲（含打开文件 `setText`）、终端会话契约（后端只开一次 / 输出进模拟器 / 回滚 / resize 转发 / 关闭 / 错误状态）、文本选择的文档行读取（历史行 / 屏幕行 / 越界）、核心文件协议解析（转义文件名 / 错误透传 / 文本截断 / 二进制 / 保存结果）、内嵌浏览器（地址归一化 `BrowserUrl.normalize`：自动补 https / 保留 http 与内置页 / 搜索 / 转义；`BrowserChromeLayout` 在 360~1000dp 宽 × 1~6 标签 × 普通 / 紧凑下标签互不重叠、窗口三键 / 导航三键 / 地址栏 / 扩展 / 菜单 / 5 个菜单项都在窗内且不互相压住，紧凑顶栏比普通矮 8dp 以上）、电脑网页 UA（Android 手机 UA → 保留 Chrome 版本并去掉 Android / Mobile 标记，空 UA / 无版本 / 空版本回退 120.0.0.0，桌面 JS 脚本含 userAgentData 修正）
 - `tools/desktoppreview/`：宿主端“截图机”——最小 Android Canvas 兼容层（含剪贴板桩）直接驱动真实的 `DesktopView`（终端用内存桩 `FakeTerminalBackend` 输出彩色内容，文件用内存桩 `FakeFileService` 模拟核心家目录 / 子目录 / 共享文件夹），逐状态输出 PNG 到 `/tmp/auraasl_deskprev/out` 并打印复制的剪贴板文本与保存的文件路径，没有真机也能核对界面、长按选词 / 复制与文件浏览逻辑
 - `tools/guestfiles-test/`：宿主 JVM 直接跑核心 `GuestFiles`（主目录骨架 / 共享文件夹与 `/sdcard` 映射 / 越界符号链接拒绝 / 读截断 / 二进制 / 写文件）
-- `tools/browsertest/`：浏览器宿主单测 `BrowserHostTest`（规则解析 / 合并 / 校验错误、gzip 解码改写，真实回环 HTTP 服务 + `LocalProxy` 验证 GET / POST 请求与响应改写、gzip 响应解压替换并重算长度、状态码改写、删头、block 403、CONNECT 隧道透传与拦截、CONNECT 头与首段隧道数据同包不丢缓冲、localhost 多地址 IPv4 优先重试；62 项断言）与 `ExtensionHostTest`（manifest MV2/MV3 解析与本地化、ZIP/CRX 解析与路径穿越 / 超限拒绝、扩展存储、DNR 条件与动作、示例扩展、`LocalProxy` 联合 DNR；187 项断言）
+- `tools/browsertest/`：浏览器宿主单测 `BrowserHostTest`（规则解析 / 合并 / 校验错误、gzip 解码改写，真实回环 HTTP 服务 + `LocalProxy` 验证 GET / POST 请求与响应改写、gzip 响应解压替换并重算长度、状态码改写、删头、block 403、CONNECT 隧道透传与拦截、CONNECT 头与首段隧道数据同包不丢缓冲、localhost 多地址 IPv4 优先重试；62 项断言）、`DownloadHostTest`（下载核心：Content-Disposition `filename` / `filename*`、URL 文件名、清洗 / 限长 / 重名、真实 HTTP 下载逐字节比对 + Cookie / UA 透传 + 进度 + `.part` 清理、302 重定向、`data:` URL、404 / `blob:` 拒绝；41 项断言）与 `ExtensionHostTest`（manifest MV2/MV3 解析与本地化、ZIP/CRX 解析与路径穿越 / 超限拒绝、扩展存储、DNR 条件与动作、示例扩展、`LocalProxy` 联合 DNR；187 项断言）
 - `tools/check_syscalls.py`：用 NDK 头文件核对翻译表，防止系统调用号冲突
 
 也可以直接用 Android Studio 打开仓库根目录（Gradle 8.9 + AGP 8.5.2）。
@@ -319,7 +320,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 **1.35**、终端 **1.34**、桌面 **1.11**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 **1.35**、终端 **1.34**、桌面 **1.12**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 
@@ -356,7 +357,7 @@ shell/                                 AuraASL 终端 APK
     Pty.java                           窗口大小 ioctl
   src/main/cpp/pty.c
 
-desktop/                               AuraASL 桌面 APK（1.11：1.47 内嵌浏览器代理稳定性修复；1.10 / 1.46 像素窗口 PIXELRECT 局部更新 + 图形应用；1.9 / 1.45 全局界面缩放 0.80；1.8 / 1.44 内嵌浏览器默认电脑网页）
+desktop/                               AuraASL 桌面 APK（1.12：1.48 内嵌浏览器下载到共享文件夹；1.11 / 1.47 内嵌浏览器代理稳定性修复；1.10 / 1.46 像素窗口 PIXELRECT 局部更新 + 图形应用；1.9 / 1.45 全局界面缩放 0.80；1.8 / 1.44 内嵌浏览器默认电脑网页）
   src/main/java/com/AuraASL/desktop/
     DesktopActivity.java               横屏全屏沉浸入口：FrameLayout 底层 DesktopView、上层内嵌浏览器窗口；返回键逐层退出 + 退出时关闭会话
     DesktopView.java                   桌面总装：顶栏 / Dock（6 应用，含浏览器入口）/ 桌面图标（长按拖动）/ 概览 / 多点触控（点按 + 双指滚轮）/ 键盘联动（浏览器可见时输入优先路由给它）

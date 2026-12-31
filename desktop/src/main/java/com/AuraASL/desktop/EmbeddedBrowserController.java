@@ -10,9 +10,12 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import com.AuraASL.browser.BrowserCore;
+import com.AuraASL.browser.BrowserDownload;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
+import java.util.ArrayList;
 
 /**
  * 桌面内嵌浏览器控制器：对应 DesktopBrowser 接口，负责创建 / 显示 / 隐藏 Chrome 风格窗口，
@@ -20,7 +23,16 @@ import java.io.InputStream;
  */
 final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.Host {
     static final int REQ_PICK_EXTENSION = 0x5A11;
+    static final int REQ_DOWNLOAD_STORAGE = 0x5A12;
     private static final int MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
+
+    private static final class DownloadReq {
+        String url;
+        String userAgent;
+        String contentDisposition;
+        String mimeType;
+        long contentLength;
+    }
 
     private final Activity activity;
     private final FrameLayout root;
@@ -31,6 +43,8 @@ final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.H
     private BrowserWindow window;
     private boolean visible;
     private int[] bounds = new int[]{0, 0, 1, 1};
+    private final ArrayList<DownloadReq> pendingDownloads = new ArrayList<>();
+    private boolean askingStorage;
 
     EmbeddedBrowserController(Activity activity, FrameLayout root, DesktopView view) {
         this.activity = activity;
@@ -220,6 +234,75 @@ final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.H
             Toast.makeText(activity, text, Toast.LENGTH_SHORT).show();
         } catch (Throwable ignored) {
         }
+    }
+
+    // ---------------- 浏览器下载 ----------------
+
+    @Override
+    public void onDownload(String url, String userAgent, String contentDisposition,
+                           String mimeType, long contentLength) {
+        if (url == null || url.isEmpty()) return;
+        DownloadReq req = new DownloadReq();
+        req.url = url;
+        req.userAgent = userAgent;
+        req.contentDisposition = contentDisposition;
+        req.mimeType = mimeType;
+        req.contentLength = contentLength;
+        if (BrowserDownload.hasStoragePermission(activity)) {
+            startDownload(req);
+            return;
+        }
+        pendingDownloads.add(req);
+        if (askingStorage) return;
+        askingStorage = true;
+        try {
+            activity.requestPermissions(
+                    new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                    REQ_DOWNLOAD_STORAGE);
+        } catch (Throwable t) {
+            askingStorage = false;
+            ArrayList<DownloadReq> list = new ArrayList<>(pendingDownloads);
+            pendingDownloads.clear();
+            for (DownloadReq r : list) startDownload(r);
+        }
+    }
+
+    /** DesktopActivity.onRequestPermissionsResult 转发到这里：无论授没授权都开始下载（没授权走应用目录兜底）。 */
+    void onRequestPermissionsResult(int requestCode, int[] grantResults) {
+        if (requestCode != REQ_DOWNLOAD_STORAGE) return;
+        askingStorage = false;
+        ArrayList<DownloadReq> list = new ArrayList<>(pendingDownloads);
+        pendingDownloads.clear();
+        for (DownloadReq r : list) startDownload(r);
+    }
+
+    private void startDownload(final DownloadReq req) {
+        BrowserDownload.start(activity, req.url, req.userAgent, req.contentDisposition,
+                req.mimeType, req.contentLength, new BrowserDownload.Callback() {
+                    @Override
+                    public void onStart(String fileName, long totalBytes) {
+                        onHint("开始下载：" + fileName
+                                + (totalBytes > 0 ? "（" + BrowserDownload.formatSize(totalBytes) + "）" : ""));
+                    }
+
+                    @Override
+                    public void onDone(File file, boolean inSharedFolder) {
+                        String msg = inSharedFolder
+                                ? "下载完成：" + file.getName()
+                                + " → Linux /mnt/phone/Download/（手机 AuraASL/Download/）"
+                                : "下载完成：" + file.getName() + " → " + file.getAbsolutePath()
+                                + "（未授权存储权限，未进共享文件夹）";
+                        try {
+                            Toast.makeText(activity, msg, Toast.LENGTH_LONG).show();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        onHint("下载失败：" + message);
+                    }
+                });
     }
 
     /** DesktopActivity.onActivityResult 转发到这里。 */

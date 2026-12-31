@@ -2,13 +2,24 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.11**（包名 `com.AuraASL.desktop`，1.47 图形化 · 内嵌浏览器网络修复，versionCode 12）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.12**（包名 `com.AuraASL.desktop`，1.48 图形化 · 内嵌浏览器下载，versionCode 13）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.35 (built Dec 31 2026 12:03:11)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.48 — 2026-12-31（图形化 · 内嵌浏览器下载：桌面 1.12 支持下载，文件进共享文件夹）
+
+**桌面内嵌浏览器现在可以下载文件（1.12）：以前点网页上的下载按钮没有任何反应、不会保存任何文件（WebView 未注册 `DownloadListener`，也没有「下载到哪」这一步）；现在 http / https（含重定向）与 `data:` 链接都会真正下载，保存到手机「内部存储/AuraASL/Download」（Linux rootfs 里即 `/mnt/phone/Download`），可直接在终端里 `apt install /mnt/phone/Download/code_arm64.deb`。**
+
+- **下载入口**：桌面每个标签 WebView 注册 `DownloadListener`，交给 `EmbeddedBrowserController.onDownload`；首次下载时申请存储权限（`WRITE_EXTERNAL_STORAGE`，targetSdk 28 走 legacy 外部存储），授权后写入共享文件夹（自动建 `AuraASL/Download`）；拒绝授权则回退到应用专属下载目录，提示里写明完整路径。
+- **下载实现（`browser/src/main/java/com/AuraASL/browser/DownloadCore.java` 纯 Java + `BrowserDownload.java` Android 胶水）**：后台线程（`aura-download`）用 `HttpURLConnection` GET，带当前页 Cookie（`CookieManager.getCookie`）与桌面 UA；手动跟随最多 5 次重定向，文件名优先取最后一跳 `Content-Disposition`（支持 `filename*` RFC 5987 中文名）→ 其次 `DownloadListener` 给的 `Content-Disposition` → 最后 URL 路径末段；清洗非法字符 / 限长 120 / 重名自动加 ` (1)`；先写 `.part` 再改名，失败或非 200 删除残留；支持 `data:` URL（base64 / 明文）下载；`blob:` 链接目前提示不支持。
+- **提示**：开始下载显示文件名与大小（已知时），完成后 Toast 显示「下载完成：文件名 → Linux /mnt/phone/Download/（手机 AuraASL/Download/）」；失败显示原因（如 HTTP 404 / 超时）。
+- **测试**：新增 `tools/browsertest/.../DownloadHostTest.java`（41 项断言）：Content-Disposition `filename` / `filename*` 中文、URL 末段文件名、非法字符清洗、长度截断、重名序号、HTTP 下载内容逐字节比对 + Cookie / UA 透传 + 进度回调 + `.part` 清理、302 重定向按最后一跳命名、URL 兜底、监听器 Content-Disposition 兜底、404 报错不留文件、`data:` base64 / 明文 / 带建议文件名、`blob:` 拒绝；`BrowserHostTest` 62 项 / `ExtensionHostTest` 187 项维持通过；`:desktop:assembleRelease` 通过，产物校验 versionCode 13 / 1.12 / `debuggable=0` / 同签名、清单含 READ_EXTERNAL_STORAGE / WRITE_EXTERNAL_STORAGE 与 `requestLegacyExternalStorage=true`、dex 含 `DownloadCore` / `BrowserDownload`。
+- **版本与产物**：桌面升到 **1.12**（versionCode 13），`dist/auraasl-desktop-1.12.apk` 1173382 字节，SHA-256 `15a5a0022bd00728b81f308e9d9ba20346f36ac2912f583bfc7c081a182b8207`，同签名 `9a3c4075…07252c`，可直接覆盖 1.11；核心 1.35、终端 1.34、独立浏览器 1.1 未变，无需重装。
+- **当前边界**：无真机环境——宿主单测与构建通过，真机首次下载的存储权限弹窗、实际保存路径与 WebView `DownloadListener` 触发（含 VS Code 站点按钮）需实机确认；`blob:` 下载不支持；不做系统通知栏进度与断点续传；下载绕过本地代理直连（不套用规则改写）。
 
 ## 1.47 — 2026-12-31（图形化 · 内嵌浏览器网络修复：桌面 1.11 修本地代理超时 / `net::ERR_SOCKET_NOT_CONNECTED`）
 

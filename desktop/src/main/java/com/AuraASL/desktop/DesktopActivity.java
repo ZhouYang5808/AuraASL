@@ -76,6 +76,12 @@ public class DesktopActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (browser != null) browser.onRequestPermissionsResult(requestCode, grantResults);
+    }
+
+    @Override
     public void onBackPressed() {
         // 返回键逐层退出：概览 → 键盘 → 最上层窗口 → 才退出桌面
         if (view != null && view.handleBack()) return;

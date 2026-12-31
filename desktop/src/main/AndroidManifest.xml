@@ -6,6 +6,9 @@
     <!-- 内嵌浏览器：本地代理改写与 WebView 联网 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 浏览器下载保存到手机共享文件夹「内部存储/AuraASL/Download」（Linux /mnt/phone/Download） -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
 
     <queries>
         <package android:name="com.auraasl.core" />
@@ -16,6 +19,7 @@
         android:hardwareAccelerated="true"
         android:icon="@drawable/ic_desktop"
         android:label="@string/app_name"
+        android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@style/DesktopTheme"
         android:usesCleartextTraffic="true">

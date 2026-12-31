@@ -163,6 +163,14 @@ if command -v javac >/dev/null 2>&1; then
         tools/browsertest/src/com/AuraASL/browser/BrowserHostTest.java
   timeout 90 java -cp /tmp/auraasl_browsertest com.AuraASL.browser.BrowserHostTest
 
+  # 浏览器下载（桌面 1.12）：文件名解析 / 清洗 / 重名 / HTTP 重定向 / data: URL，纯 Java 宿主单测
+  rm -rf /tmp/auraasl_dltest && mkdir -p /tmp/auraasl_dltest
+  javac -encoding UTF-8 -d /tmp/auraasl_dltest \
+        -sourcepath "browser/src/main/java:tools/browsertest/src" \
+        browser/src/main/java/com/AuraASL/browser/DownloadCore.java \
+        tools/browsertest/src/com/AuraASL/browser/DownloadHostTest.java
+  timeout 90 java -cp /tmp/auraasl_dltest com.AuraASL.browser.DownloadHostTest
+
   # 浏览器扩展兼容层（1.1）：manifest 解析 / 扩展包安全校验 / 存储 / DNR 规则合并 / 示例扩展 / 代理联合 DNR
   rm -rf /tmp/auraasl_exthosttest && mkdir -p /tmp/auraasl_exthosttest
   javac -encoding UTF-8 -d /tmp/auraasl_exthosttest \

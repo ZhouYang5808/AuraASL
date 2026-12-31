@@ -49,6 +49,9 @@ final class BrowserWindow extends FrameLayout implements BrowserChromeView.Host 
         void onWindowClosed(BrowserWindow w);
         void onPickExtensionFile();
         void onHint(String text);
+        /** 网页触发下载（DownloadListener）：由桌面控制器负责权限、保存目录与提示 */
+        void onDownload(String url, String userAgent, String contentDisposition,
+                        String mimeType, long contentLength);
     }
 
     static final int MAX_TABS = 6;
@@ -610,6 +613,10 @@ final class BrowserWindow extends FrameLayout implements BrowserChromeView.Host 
             public void onReceivedIcon(WebView view, Bitmap icon) {
                 // 当前标签显示首字母色块；favicon 保留给 WebView 内部使用
             }
+        });
+        web.setDownloadListener((dlUrl, dlUa, dlCd, dlMime, dlLen) -> {
+            if (dlUrl == null || dlUrl.isEmpty()) return;
+            host.onDownload(dlUrl, dlUa, dlCd, dlMime, dlLen);
         });
         web.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) onPageTouched();
