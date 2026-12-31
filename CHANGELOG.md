@@ -2,13 +2,23 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.12**（包名 `com.AuraASL.desktop`，1.48 图形化 · 内嵌浏览器下载，versionCode 13）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.13**（包名 `com.AuraASL.desktop`，1.49 图形化 · 文件管理器 .deb 打开方式，versionCode 14）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.35 (built Dec 31 2026 12:03:11)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.49 — 2026-12-31（图形化 · 文件管理器 .deb 打开方式：桌面 1.13 支持终端安装）
+
+**桌面「文件」应用里点 `.deb` 不再提示「文件太大，暂不打开」：改为弹出「打开方式」选择框——「用终端安装（apt install -y）」/「用文本编辑器打开」/「取消」。选安装会在桌面终端窗口里直接执行 `apt install -y '<路径>'`，安装输出、进度和缺少依赖的提示都能在终端里看到。**
+
+- **打开方式选择**：`DeskWindows.openGuestFile` 识别 `.deb`（不区分大小写，`.deb.part` 不算）后调用宿主 `askOpenDeb`，`DesktopView` 用 `AlertDialog` 列出软件包名、大小与路径及两个选项；其他文件仍走文本编辑器（>512 KB 仍提示暂不打开，二进制文件仍提示无法用文本编辑器打开）。
+- **终端安装**：`DeskWindows.installDeb` 打开（或复用）桌面终端窗口，先发 Ctrl+C 清掉可能残留的输入 / 前台进程，再写入 `apt install -y '<路径>'` 回车；路径用 shell 单引号转义（空格、中文、单引号都安全）；apt 会自动解析本地 deb 的依赖，缺依赖时可再 `apt -f install -y`。
+- **验证**：`isDebFile`（`code_arm64.deb` / `x.DEB` 为真、`x.deb.part` 为假）与 `debInstallCommand`（`apt install -y '/mnt/phone/Download/code_arm64.deb'`，含空格与单引号路径转义正确）核对通过；预览机补 `AlertDialog` / `Formatter` / `android.R` 最小桩后 35 张截图正常生成；`:desktop:assembleRelease` 通过，产物 versionCode 14 / 1.13 / `debuggable=0` / 同签名。
+- **版本与产物**：桌面升到 **1.13**（versionCode 14），`dist/auraasl-desktop-1.13.apk` 1174554 字节，SHA-256 `3921e54a715e4dea4510e003e61fdd712d1699ec6d441dd51e0b7cab7cc3525c`，同签名 `9a3c4075…07252c`，可直接覆盖 1.12；核心 1.35、终端 1.34、独立浏览器 1.1 未变。
+- **当前边界**：无真机环境——选择框与终端自动执行需实机确认；对话框使用 Android Material 深色弹窗（与桌面 Canvas 风格略不同）；终端里若正在运行交互程序，先 Ctrl+C 会中断它；仅桌面「文件」应用里的 `.deb` 有此入口，安卓系统文件管理器不会调用桌面打开 `.deb`。
 
 ## 1.48 — 2026-12-31（图形化 · 内嵌浏览器下载：桌面 1.12 支持下载，文件进共享文件夹）
 

@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Locale;
 
 /**
  * 桌面窗口管理 + 内置应用（文件 / 终端 / 文本编辑器 / 设置 / 关于）。
@@ -60,6 +61,8 @@ final class DeskWindows {
         void hint(String text);
         /** 切回界面线程执行（核心文件回调在后台线程） */
         void runOnUi(Runnable r);
+        /** 文件管理器里点了 .deb：弹出「打开方式」选择（终端安装 / 文本编辑器 / 取消） */
+        void askOpenDeb(String name, String path, long size);
     }
 
     static final class Win {
@@ -1081,13 +1084,48 @@ final class DeskWindows {
     }
 
     private void openGuestFile(Win filesWin, String path, GuestFileService.Entry e) {
-        if (e.size > 512L * 1024) {
-            host.hint("文件太大（" + formatSize(e.size) + "），暂不打开");
+        if (isDebFile(e.name)) {
+            host.askOpenDeb(e.name, path, e.size);
             return;
         }
-        host.hint("正在打开 " + e.name + "…");
-        fileService.read(path, 262144, (rp, text, size, truncated, error) -> host.runOnUi(() -> {
-            if (!wins.contains(filesWin)) return;
+        openTextFile(e.name, path, e.size);
+    }
+
+    /** 是否是 Debian 安装包（文件管理器里单独提供「打开方式」：终端安装） */
+    static boolean isDebFile(String name) {
+        return name != null && name.toLowerCase(Locale.ROOT).endsWith(".deb");
+    }
+
+    /** shell 单引号转义：路径里可能有空格、中文、单引号 */
+    static String shellQuote(String s) {
+        if (s == null) return "''";
+        return "'" + s.replace("'", "'\\''") + "'";
+    }
+
+    /** 给终端执行的一整行安装命令（apt 会装本地 deb 并自动补依赖） */
+    static String debInstallCommand(String path) {
+        return "apt install -y " + shellQuote(path);
+    }
+
+    /** 用系统终端窗口执行 apt install 安装 .deb（复用已有终端，先 Ctrl+C 清掉可能残留的输入 / 前台进程） */
+    void installDeb(String name, String path) {
+        if (path == null || path.isEmpty()) return;
+        Win t = open(APP_TERMINAL);
+        if (t.term != null) {
+            t.term.write("\u0003" + debInstallCommand(path) + "\r");
+        }
+        host.hint("已在终端安装 " + (name == null ? path : name) + "…");
+        host.redraw();
+    }
+
+    /** 用文本编辑器打开（从文件管理器普通点击或 .deb 的「打开方式」进入） */
+    void openTextFile(String name, String path, long size) {
+        if (size > 512L * 1024) {
+            host.hint("文件太大（" + formatSize(size) + "），暂不打开");
+            return;
+        }
+        host.hint("正在打开 " + name + "…");
+        fileService.read(path, 262144, (rp, text, sz, truncated, error) -> host.runOnUi(() -> {
             if (error != null) {
                 host.hint("打开失败：" + error);
                 return;
@@ -1098,12 +1136,12 @@ final class DeskWindows {
             }
             Win ed = open(APP_EDITOR);
             ed.buf.setText(text);
-            ed.editorName = e.name;
+            ed.editorName = name;
             ed.editorPath = path;
             ed.scrollY = 0f;
             ed.followCaret = true;
             textFocus = ed;
-            host.hint("已打开 " + e.name + (truncated ? "（仅显示前 256 KB）" : ""));
+            host.hint("已打开 " + name + (truncated ? "（仅显示前 256 KB）" : ""));
             host.redraw();
         }));
     }
@@ -1857,7 +1895,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.12 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.13 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

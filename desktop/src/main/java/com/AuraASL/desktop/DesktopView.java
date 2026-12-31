@@ -190,12 +190,35 @@ public final class DesktopView extends View {
                 if (r == null) return;
                 if (!DesktopView.this.post(r)) r.run();
             }
+            @Override public void askOpenDeb(final String name, final String path, final long size) {
+                askOpenDebDialog(name, path, size);
+            }
         }, terminalFactory, fileService);
 
         setFocusable(true);
         setClickable(true);
         updateClock();
         readBattery();
+    }
+
+    /** .deb 的「打开方式」：终端安装（apt install -y）/ 文本编辑器打开 / 取消 */
+    private void askOpenDebDialog(final String name, final String path, final long size) {
+        try {
+            String sizeText = android.text.format.Formatter.formatShortFileSize(getContext(), size);
+            String[] items = {"用终端安装（apt install -y）", "用文本编辑器打开"};
+            new android.app.AlertDialog.Builder(getContext(),
+                    android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("打开方式")
+                    .setMessage(name + "（" + sizeText + "）\n" + path)
+                    .setItems(items, (dialog, which) -> {
+                        if (which == 0) wins.installDeb(name, path);
+                        else if (which == 1) wins.openTextFile(name, path, size);
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        } catch (Throwable t) {
+            showHint("无法弹出打开方式：" + t.getMessage());
+        }
     }
 
     // ---------------- 生命周期 / 尺寸 ----------------
