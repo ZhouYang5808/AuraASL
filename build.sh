@@ -283,9 +283,12 @@ echo "==> 构建 $VARIANT"
 # 手机上装的是不是刚构建的这一版（增量编译不会重编没改动的文件）
 touch core/src/main/cpp/jni.c core/src/main/cpp/super.c
 if [ "$VARIANT" = "release" ]; then
-  "$GRADLE" --no-daemon :core:assembleRelease :shell:assembleRelease :desktop:assembleRelease :browser:assembleRelease
-  OUT_CORE=core/build/outputs/apk/release/core-release.apk
-  OUT_SHELL=shell/build/outputs/apk/release/shell-release.apk
+  # 核心 / 终端始终用 debug 变体：release 变体（debuggable=false）下会话第一进程
+  # execve /usr/local/bin/auraasl-init 会返回 ENOENT（1.31 预发行版与 1.35 首次构建
+  # 都踩过）。桌面 / 浏览器用 release 变体（与历史发布一致）。
+  "$GRADLE" --no-daemon :core:assembleDebug :shell:assembleDebug :desktop:assembleRelease :browser:assembleRelease
+  OUT_CORE=core/build/outputs/apk/debug/core-debug.apk
+  OUT_SHELL=shell/build/outputs/apk/debug/shell-debug.apk
   OUT_DESKTOP=desktop/build/outputs/apk/release/desktop-release.apk
   OUT_BROWSER=browser/build/outputs/apk/release/browser-release.apk
 else

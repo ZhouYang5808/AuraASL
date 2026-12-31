@@ -94,7 +94,7 @@ cd ~/项目 && aura-gui code .
 - **显示服务 `PIXELRECT`（核心 1.35）**：`PIXELRECT <id> <x> <y> <w> <h> <base64(rgba)>` 只能更新已用 `PIXELS` 建过帧的像素窗口；校验坐标 / 尺寸 / 连接归属 / 越界 / 长度（`w*h*4`）/ 单块 ≤ 131072 像素（512 KB），成功回 `OK`、失败回中文 `ERR`；`IAuraDisplay.aidl` 新增 `setPixelsRect(int id, int x, int y, int width, int height, in byte[] rgba)`（核心 / 桌面 / 终端三份同步）。核心启动 / 新建会话时 `RootfsManager.ensureGuiBridge()` 把 `aura-x11` 与 `aura-gui` 装到 rootfs `/usr/local/bin`（带版本标记、`chmod 0755`）。
 - **桌面像素窗口（1.10）**：`DeskWindows` 保留 `int[] clientPixels` 帧缓存与可变 `Bitmap`，`setClientPixelsRect` 只写对应矩形并 `setPixels`，删除整张缩放位图缓存，绘制直接用 `drawBitmap(bitmap, src, dst, null)` 按目标矩形缩放；`DesktopDisplay.setPixelsRect` → `DesktopView.extSetPixelsRect`（post 主线程）→ `DeskWindows.setClientPixelsRect`。
 - **输入与交互**：点窗口内容 = 鼠标左键并按下 / 拖动 / 抬起；分体键盘的字符、回车、退格、方向、Home / End、Esc、Ctrl / Shift / Alt 组合送进当前窗口；标题栏拖动与 × 关闭沿用外部窗口；双击 / 滚轮 / 右键暂无映射。
-- **边界**：无真机环境——release 构建、宿主协议单测（`tools/aura-x11/test_bridge.py`：假显示服务 + 假 RFB）、真实 Xvfb + x11vnc 端到端（`tools/aura-x11/test_e2e_host.py`）均已通过，但**手机 rootfs 里 apt 安装、VS Code 实际帧率与输入、Electron 在应用沙箱内的稳定性需实机验证**；软件渲染、无 GPU；无剪贴板共享 / 无声音 / 无文件拖放；单指指针（无右键 / 滚轮）；非 Electron 应用不加额外参数，1280×800 下可能偏小；桌面必须在前台且窗口不能超出空闲显示号 / VNC 端口范围；VS Code 等程序与 Xvfb / x11vnc 需自行在 rootfs 里 apt 安装。
+- **边界**：无真机环境——debug 变体核心构建与桌面 release 构建、宿主协议单测（`tools/aura-x11/test_bridge.py`：假显示服务 + 假 RFB）、真实 Xvfb + x11vnc 端到端（`tools/aura-x11/test_e2e_host.py`）均已通过，但**手机 rootfs 里 apt 安装、VS Code 实际帧率与输入、Electron 在应用沙箱内的稳定性需实机验证**；软件渲染、无 GPU；无剪贴板共享 / 无声音 / 无文件拖放；单指指针（无右键 / 滚轮）；非 Electron 应用不加额外参数，1280×800 下可能偏小；桌面必须在前台且窗口不能超出空闲显示号 / VNC 端口范围；VS Code 等程序与 Xvfb / x11vnc 需自行在 rootfs 里 apt 安装。
 
 ### 桌面内嵌浏览器（桌面 1.7）
 
@@ -248,6 +248,7 @@ Android 与 Ubuntu 共用 Linux 内核和 aarch64 系统调用号，因此这里
 ```bash
 ./build.sh            # debug 构建
 ./build.sh release    # release 构建（沿用同一 debug key 签名，便于自签安装）
+# 注意：核心 / 终端在两种模式下都用 debug 变体（release 变体下会话首进程 execve 会报 ENOENT，见 1.31 / 1.35 记录）；桌面 / 浏览器用 release 变体。
 ```
 
 构建脚本会先运行 host 侧检查，再产出 `dist/auraasl-core.apk`、`dist/auraasl-shell.apk`、`dist/auraasl-desktop.apk` 和 `dist/auraasl-browser.apk`：
