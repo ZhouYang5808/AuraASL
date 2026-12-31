@@ -264,6 +264,16 @@ public class BrowserHostTest {
             check(tunnel.contains("query=tunnel=1"), "tunnel content");
             check(tunnel.contains("x-aura=null"), "tunnel does not inject inner header: " + tunnel);
 
+            // 7a) CONNECT 头与首段隧道数据同包到达：缓冲里的字节不能丢
+            String early = connectPipelined(pport, "127.0.0.1", srvPort, "/echo?early=1");
+            check(early.startsWith("HTTP/1.1 200"), "pipelined tunnel status: " + firstLine(early));
+            check(early.contains("query=early=1"), "pipelined tunnel content: " + early);
+
+            // 7b) 域名多地址解析：IPv4 优先 + 逐地址重试（localhost 可能同时有 ::1 与 127.0.0.1）
+            String multi = connectAndGetHost(pport, "localhost", srvPort, "/echo?multi=1");
+            check(multi.startsWith("HTTP/1.1 200"), "multi-addr tunnel status: " + firstLine(multi));
+            check(multi.contains("query=multi=1"), "multi-addr tunnel content: " + multi);
+
             // 8) CONNECT block -> 403（不解析、不连接目标）
             try (Socket s = new Socket("127.0.0.1", pport)) {
                 s.setSoTimeout(5000);
@@ -321,11 +331,17 @@ public class BrowserHostTest {
     }
 
     private static String connectAndGet(int proxyPort, int targetPort, String path) throws IOException {
+        return connectAndGetHost(proxyPort, "127.0.0.1", targetPort, path);
+    }
+
+    private static String connectAndGetHost(int proxyPort, String targetHost, int targetPort, String path)
+            throws IOException {
         try (Socket s = new Socket("127.0.0.1", proxyPort)) {
             s.setSoTimeout(8000);
             OutputStream out = s.getOutputStream();
             InputStream in = s.getInputStream();
-            out.write(("CONNECT 127.0.0.1:" + targetPort + " HTTP/1.1\r\nHost: 127.0.0.1:" + targetPort + "\r\n\r\n")
+            out.write(("CONNECT " + targetHost + ":" + targetPort + " HTTP/1.1\r\nHost: "
+                    + targetHost + ":" + targetPort + "\r\n\r\n")
                     .getBytes(StandardCharsets.ISO_8859_1));
             out.flush();
             String status = readLine(in);
@@ -339,6 +355,29 @@ public class BrowserHostTest {
             out.write(("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
                     .getBytes(StandardCharsets.ISO_8859_1));
             out.flush();
+            return readAll(in);
+        }
+    }
+
+    /** 把 CONNECT 与隧道内首个请求拼在同一次 write 里发出去，验证代理不丢已读入缓冲的字节。 */
+    private static String connectPipelined(int proxyPort, String targetHost, int targetPort, String path)
+            throws IOException {
+        try (Socket s = new Socket("127.0.0.1", proxyPort)) {
+            s.setSoTimeout(8000);
+            String req = "CONNECT " + targetHost + ":" + targetPort + " HTTP/1.1\r\nHost: "
+                    + targetHost + ":" + targetPort + "\r\n\r\n"
+                    + "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+            s.getOutputStream().write(req.getBytes(StandardCharsets.ISO_8859_1));
+            s.getOutputStream().flush();
+            InputStream in = s.getInputStream();
+            String status = readLine(in);
+            if (status == null || !status.startsWith("HTTP/1.1 200")) {
+                return String.valueOf(status);
+            }
+            String line;
+            while ((line = readLine(in)) != null && !line.isEmpty()) {
+                // skip tunnel response headers
+            }
             return readAll(in);
         }
     }

@@ -39,8 +39,11 @@ final class ProxySetup {
         }
         main.post(() -> {
             try {
+                // 本地代理优先；万一代理端口不可用（例如桌面 Activity 被系统重建、旧端口已关）
+                // 自动回退直连，不至于所有页面都卡死或报网络错误。
                 ProxyConfig config = new ProxyConfig.Builder()
                         .addProxyRule("http://127.0.0.1:" + port)
+                        .addDirect()
                         .build();
                 ProxyController.getInstance().setProxyOverride(config, main::post,
                         () -> once.onDone(true, "WebView 已自动指向本地代理 127.0.0.1:" + port));

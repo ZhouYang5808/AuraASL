@@ -8,6 +8,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -20,8 +21,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -41,6 +46,8 @@ public final class LocalProxy implements Closeable {
     }
 
     private static final int CONNECT_TIMEOUT_MS = 15_000;
+    private static final int CONNECT_ATTEMPT_TIMEOUT_MS = 5_000;
+    private static final int DNS_TIMEOUT_MS = 6_000;
     private static final int READ_TIMEOUT_MS = 20_000;
     private static final int MAX_BODY = 8 * 1024 * 1024;
     private static final int MAX_HEADER_LINE = 32 * 1024;
@@ -57,6 +64,11 @@ public final class LocalProxy implements Closeable {
     private volatile boolean running;
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "aura-proxy");
+        t.setDaemon(true);
+        return t;
+    });
+    private final ExecutorService dnsPool = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "aura-dns");
         t.setDaemon(true);
         return t;
     });
@@ -116,6 +128,7 @@ public final class LocalProxy implements Closeable {
             }
         }
         pool.shutdownNow();
+        dnsPool.shutdownNow();
     }
 
     private void acceptLoop() {
@@ -157,7 +170,7 @@ public final class LocalProxy implements Closeable {
             }
             if (method.equalsIgnoreCase("CONNECT")) {
                 connectCount.incrementAndGet();
-                handleConnect(c, target, out);
+                handleConnect(c, in, target, out);
             } else {
                 httpCount.incrementAndGet();
                 handleHttp(method, target, version, headers, in, out);
@@ -170,7 +183,8 @@ public final class LocalProxy implements Closeable {
 
     // ---------------------------------------------------------------- CONNECT
 
-    private void handleConnect(Socket client, String target, OutputStream clientOut) throws IOException {
+    private void handleConnect(Socket client, InputStream clientIn, String target,
+                               OutputStream clientOut) throws IOException {
         String host;
         int port;
         if (target.startsWith("[")) {
@@ -205,17 +219,21 @@ public final class LocalProxy implements Closeable {
             sendError(clientOut, 403, "Blocked by extension");
             return;
         }
-        Socket upstream = new Socket();
+        Socket upstream = null;
         try {
-            upstream.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-            upstream.setTcpNoDelay(true);
+            upstream = connectUpstream(host, port);
             upstream.setSoTimeout(0);
             client.setSoTimeout(0);
             clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
             clientOut.flush();
             final Socket up = upstream;
-            pool.execute(() -> pipe(up, client));
-            pipe(client, up);
+            final InputStream upIn = up.getInputStream();
+            final OutputStream upOut = up.getOutputStream();
+            pool.execute(() -> pipe(upIn, clientOut));
+            // clientIn 是带缓冲的请求头读取流：客户端若把首段隧道数据与 CONNECT
+            // 一起发来（例如 TLS ClientHello 提前到达），缓冲里的字节必须继续转发，
+            // 不能改用 client.getInputStream() 把已读进缓冲的数据丢掉。
+            pipe(clientIn, upOut);
         } catch (IOException e) {
             closeQuietly(upstream);
             try {
@@ -225,10 +243,61 @@ public final class LocalProxy implements Closeable {
         }
     }
 
-    private static void pipe(Socket from, Socket to) {
+    /**
+     * 解析主机并连接：IPv4 优先，逐地址尝试，单地址 5 秒、总共不超过 15 秒。
+     *
+     * 旧实现直接 new InetSocketAddress(host, port)，只取系统返回的第一个地址并死等 15 秒：
+     * 手机上同一域名常同时有 A / AAAA 记录，先拿到 IPv6 但网络 IPv6 不通时会卡满 15 秒
+     * 才失败（表现为页面超时）；改为按地址逐个重试后，坏地址失败会立即换下一个。
+     */
+    private Socket connectUpstream(String host, int port) throws IOException {
+        List<InetAddress> addrs = resolveAll(host);
+        IOException last = null;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONNECT_TIMEOUT_MS);
+        for (InetAddress a : addrs) {
+            long remainMs = (deadline - System.nanoTime()) / 1_000_000L;
+            if (remainMs <= 0) break;
+            int timeout = (int) Math.max(1L, Math.min(CONNECT_ATTEMPT_TIMEOUT_MS, remainMs));
+            Socket s = new Socket();
+            try {
+                s.connect(new InetSocketAddress(a, port), timeout);
+                s.setTcpNoDelay(true);
+                return s;
+            } catch (IOException e) {
+                last = e;
+                closeQuietly(s);
+                log("connect " + host + " -> " + a.getHostAddress() + ":" + port + " 失败: " + e.getMessage());
+            }
+        }
+        if (last != null) throw last;
+        throw new IOException("无法连接 " + host + ":" + port);
+    }
+
+    private List<InetAddress> resolveAll(String host) throws IOException {
+        FutureTask<InetAddress[]> task = new FutureTask<>(() -> InetAddress.getAllByName(host));
+        dnsPool.execute(task);
         try {
-            InputStream in = from.getInputStream();
-            OutputStream out = to.getOutputStream();
+            InetAddress[] all = task.get(DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            List<InetAddress> list = new ArrayList<>(Arrays.asList(all));
+            list.sort((a, b) -> Boolean.compare(b instanceof Inet4Address, a instanceof Inet4Address));
+            if (list.isEmpty()) throw new IOException("域名没有解析结果: " + host);
+            return list;
+        } catch (TimeoutException e) {
+            task.cancel(true);
+            throw new IOException("DNS 解析超时: " + host);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("DNS 解析被中断");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            throw new IOException("DNS 解析失败: " + host
+                    + (cause == null || cause.getMessage() == null ? "" : " (" + cause.getMessage() + ")"));
+        }
+    }
+
+    /** 单向转发直到 EOF / 出错；任一端结束时关闭流入流出两边，让另一个方向也退出。 */
+    private static void pipe(InputStream in, OutputStream out) {
+        try {
             byte[] buf = new byte[16 * 1024];
             int n;
             while ((n = in.read(buf)) >= 0) {
@@ -237,8 +306,8 @@ public final class LocalProxy implements Closeable {
             }
         } catch (IOException ignored) {
         } finally {
-            closeQuietly(from);
-            closeQuietly(to);
+            closeQuietly(in);
+            closeQuietly(out);
         }
     }
 
@@ -325,11 +394,10 @@ public final class LocalProxy implements Closeable {
             headers.remove("Transfer-Encoding");
         }
 
-        Socket upstream = new Socket();
+        Socket upstream = null;
         boolean headerSent = false;
         try {
-            upstream.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-            upstream.setTcpNoDelay(true);
+            upstream = connectUpstream(host, port);
             upstream.setSoTimeout(READ_TIMEOUT_MS);
             OutputStream upOut = new BufferedOutputStream(upstream.getOutputStream());
             String path = uri.getRawPath();

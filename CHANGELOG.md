@@ -2,13 +2,26 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.10**（包名 `com.AuraASL.desktop`，1.46 图形化 · 图形应用，versionCode 11）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.11**（包名 `com.AuraASL.desktop`，1.47 图形化 · 内嵌浏览器网络修复，versionCode 12）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.35 (built Dec 31 2026 12:03:11)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.47 — 2026-12-31（图形化 · 内嵌浏览器网络修复：桌面 1.11 修本地代理超时 / `net::ERR_SOCKET_NOT_CONNECTED`）
+
+**修复桌面内嵌浏览器偶尔长时间超时、或报 `net::ERR_SOCKET_NOT_CONNECTED` 的问题（如打开 `https://code.visualstudio.com/`）：问题出在本地代理转发的几个边界条件上，叠加移动网络的地址解析 / 连接波动后表现为时好时坏。**
+
+- **CONNECT 隧道丢缓冲（核心原因，已用单测复现）**：`LocalProxy` 读 CONNECT 请求头用的是 `BufferedInputStream`，旧代码建立隧道后改为 `client.getInputStream()` 重新取流，已经读进缓冲的首段字节（例如 WebView 与 CONNECT 同包发来的数据 / TLS ClientHello）被直接丢掉 → 上游一直等后续数据、WebView 一直等响应，表现为**卡住直到超时**；对端随后断开时 Chromium 又可能报 `ERR_SOCKET_NOT_CONNECTED`。现在改为沿同一个带缓冲的 `clientIn` 继续转发（`pipe(clientIn, upOut)`），不丢任何已读字节。
+- **域名只连第一个地址、死等 15 秒**：旧代码 `new InetSocketAddress(host, port)` 只取系统返回的第一个地址；手机网络下同一域名常同时有 A / AAAA，先拿到 IPv6 但 IPv6 路由不通时会卡满 15 秒才失败（页面超时），而 Chromium 直连会做 IPv4/IPv6 回退。新增 `connectUpstream` / `resolveAll`：DNS 解析放独立线程池并设 6 秒超时；结果 **IPv4 优先**，逐地址连接（单地址 5 秒、总预算 15 秒），某个地址失败立刻换下一个；HTTP 明文代理与 HTTPS CONNECT 共用这一套连接逻辑。
+- **WebView 锁定旧代理 / 代理生效时机**：Android WebView 会锁定创建时的代理配置，旧代码在 `BrowserCore.start()` 的 `setProxyOverride` 回调之前就创建窗口和 WebView；桌面 Activity 被系统重建（旧本地代理端口已关闭）后，新 WebView 可能仍指向旧端口或未走代理，表现为页面直接报网络错误。`EmbeddedBrowserController.open()` 改为等 `core.whenProxyReady(...)` 回调后再创建 `BrowserWindow` 与 WebView；期间点收起 / 被外部窗口顶掉也不会再弹出。
+- **直连兜底**：`ProxySetup` 的 `ProxyConfig` 增加 `.addDirect()`——本地代理端口万一不可用（如端口已关、代理还没起来）时 WebView 自动回退直连，不再所有页面一起失败；正常时仍优先走本地代理，规则改写照常生效。
+- **两类报错的含义**：`net::ERR_SOCKET_NOT_CONNECTED` 是 Chromium 网络错误 -15（"socket is not connected"）——在一个已经关闭 / 断开的连接上读写，常见于代理 / 网络把连接断掉后 Chromium 仍复用连接池里的旧连接；"超时" 则是代理连接上游或解析域名超过等待时间。前者瞬时、刷新可能恢复，后者通常等 15 秒左右才失败。这次把本地代理侧能控制的丢数据、单地址死等、旧代理端口三个根因都修了；`code.visualstudio.com` 等海外站点本身在国内网络偶发丢包 / 连接重置时仍可能失败，重试即可。
+- **测试**：`tools/browsertest/.../BrowserHostTest.java` 新增 2 项（共 62 项）：`connectPipelined` 把 CONNECT 与隧道内首个 GET 拼在一次 write 发送，验证不丢缓冲（**旧版 LocalProxy 实测在此超时失败**，新版通过）；`connectAndGetHost("localhost", …)` 覆盖多地址解析 + IPv4 优先连接。`ExtensionHostTest`（187 项）全部通过；`:desktop:assembleRelease` 通过，产物校验 versionCode 12 / 1.11 / `debuggable=0` / 同签名，dex 含 `aura-dns` 与 `addDirect`。
+- **版本与产物**：桌面升到 **1.11**（versionCode 12），`dist/auraasl-desktop-1.11.apk` 1166566 字节，SHA-256 `72b500cc2940a999e638d71c34557fab0e18484f8c0a15b25d1fb647ad96a21a`，同签名 `9a3c4075…07252c`，可直接覆盖 1.10；核心 1.35、终端 1.34、独立浏览器 1.1 未变，无需重装（独立浏览器只作为安卓测试壳，本次修复只打在桌面内嵌浏览器里）。
+- **当前边界**：无真机环境——宿主单测与构建通过，实际手机网络下 `code.visualstudio.com` 的加载表现、桌面 Activity 重建后重新打开浏览器是否正常需实机确认；`ERR_SOCKET_NOT_CONNECTED` 若由运营商 / 上游站点主动断开连接引起，本地代理无法完全避免，刷新或稍后重试即可；浏览器仍不支持下载、弹出新窗口，HTTPS 仅 GET/HEAD 改写。
 
 ## 1.46 — 2026-12-31（图形化 · 图形应用：核心 1.35 + 桌面 1.10 支持 X11 图形程序 / VS Code 桌面窗口）
 

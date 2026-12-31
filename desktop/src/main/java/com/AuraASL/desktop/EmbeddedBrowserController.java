@@ -58,36 +58,55 @@ final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.H
     @Override
     public void open() {
         bounds = computeBounds();
+        visible = true;
         if (window == null) {
             if (core == null) {
                 core = new BrowserCore(activity.getApplicationContext());
                 core.start();
             }
-            window = new BrowserWindow(activity, core, this);
-            window.setWindowBounds(bounds);
-            int bw = bounds[2] - bounds[0], bh = bounds[3] - bounds[1];
-            int ww = Math.min(bw, Math.max(Math.round(320f * d), Math.min(Math.round(740f * d), bw - Math.round(24f * d))));
-            int wh = Math.min(bh, Math.max(Math.round(190f * d), bh - Math.round(6f * d)));
-            int wx = bounds[0] + (bw - ww) / 2;
-            int wy = bounds[1] + Math.max(0, (bh - wh) / 2);
-            window.setRect(wx, wy, ww, wh);
-            root.addView(window, new FrameLayout.LayoutParams(ww, wh));
+            final BrowserCore c = core;
+            if (c.isProxyReady()) {
+                createWindow(c);
+            } else {
+                // WebView 会锁定创建时的代理配置：必须等 setProxyOverride 生效后再建窗口与
+                // WebView，否则可能沿用尚未设置 / 上一次已关闭的代理端口（页面报网络错误）。
+                c.whenProxyReady(() -> {
+                    if (core != c || window != null) return;
+                    createWindow(c);
+                    window.setVisibility(visible ? android.view.View.VISIBLE : android.view.View.GONE);
+                    if (visible && view.keyboardOpen()) window.setKeyboardOpen(true, view.keyboardTopPx());
+                    view.postInvalidate();
+                });
+                view.postInvalidate();
+                return;
+            }
         } else {
             window.setWindowBounds(bounds);
             if (window.getParent() == null) root.addView(window);
             root.bringChildToFront(window);
         }
         window.setVisibility(android.view.View.VISIBLE);
-        visible = true;
         if (view.keyboardOpen()) window.setKeyboardOpen(true, view.keyboardTopPx());
         view.postInvalidate();
     }
 
+    private void createWindow(BrowserCore c) {
+        window = new BrowserWindow(activity, c, this);
+        window.setWindowBounds(bounds);
+        int bw = bounds[2] - bounds[0], bh = bounds[3] - bounds[1];
+        int ww = Math.min(bw, Math.max(Math.round(320f * d), Math.min(Math.round(740f * d), bw - Math.round(24f * d))));
+        int wh = Math.min(bh, Math.max(Math.round(190f * d), bh - Math.round(6f * d)));
+        int wx = bounds[0] + (bw - ww) / 2;
+        int wy = bounds[1] + Math.max(0, (bh - wh) / 2);
+        window.setRect(wx, wy, ww, wh);
+        root.addView(window, new FrameLayout.LayoutParams(ww, wh));
+    }
+
     @Override
     public void hide() {
-        if (window != null && visible) {
+        visible = false;
+        if (window != null && window.getVisibility() != android.view.View.GONE) {
             window.setVisibility(android.view.View.GONE);
-            visible = false;
             view.postInvalidate();
         }
     }
