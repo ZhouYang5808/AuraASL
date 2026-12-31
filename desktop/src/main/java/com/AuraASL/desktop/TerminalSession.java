@@ -1,5 +1,6 @@
 package com.AuraASL.desktop;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -8,11 +9,22 @@ import java.nio.charset.StandardCharsets;
  *  - 把尺寸变化转发给后端（PTY 窗口大小）
  *  - 把键盘输入转成字节写给后端
  *  - 记录连接状态给窗口标题 / 占位提示用
+ *
+ * 1.15 起输入不再"连上就灌"：新会话要等到 shell 第一次输出（提示符）之后
+ * 才把按键 / 排队命令交给后端。原因：core 的 auraasl-init 启动时会先 fork
+ * 一个 bash 探针再 exec 交互式 bash，这期间往 PTY 写字节（尤其是开头的
+ * Ctrl+C）会打断探针、甚至让还没装好 SIGINT 处理的 bash 直接退出 ——
+ * 表现就是"命令被回显了一下，然后会话已结束，什么都没执行"。
  */
 final class TerminalSession {
     interface BackendProvider {
         TerminalBackend create();
     }
+
+    /** 会话启动前最多攒多少按键字节（和原来一致） */
+    private static final int PENDING_LIMIT = 4096;
+    /** 等提示符的上限：超时仍无任何输出就不再干等（极慢设备 / 提示符被关掉） */
+    private static final long PROMPT_TIMEOUT_MS = 8000;
 
     private final TerminalEmulator emu;
     private final BackendProvider provider;
@@ -23,9 +35,19 @@ final class TerminalSession {
     private volatile int state = TerminalBackend.STATE_CONNECTING;
     private volatile String status = "正在连接 AuraASL 核心…";
     private volatile boolean gotOutput;
+    /** shell 是否已经出过输出（提示符）：出过之前不往后端写任何字节 */
+    private volatile boolean inputReady;
     private int scrollOffset;
-    /** 第一次布局开会话之前收到的按键先攒着，开好后按序补发 */
-    private final java.io.ByteArrayOutputStream pending = new java.io.ByteArrayOutputStream();
+    /** 会话代数：重开会话后，旧后端迟到的回调一律丢弃 */
+    private int generation;
+    /** 第一次布局开会话之前（以及等提示符期间）收到的按键先攒着，就绪后按序补发 */
+    private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+    /** 等提示符出来后再敲进去的一行命令（例如 .deb 安装的 apt install） */
+    private String queuedLine;
+    /** 队列命令发送前是否先发 Ctrl+C（复用已有会话时清掉残留输入 / 前台进程） */
+    private boolean queuedInterrupt;
+    /** 队列命令因会话中途结束而自动重开会话的重试次数 */
+    private int queuedRetries;
 
     TerminalSession(BackendProvider provider, Runnable onUpdate) {
         this.emu = new TerminalEmulator(80, 24);
@@ -41,46 +63,198 @@ final class TerminalSession {
         if (closed) return;
         if (!backendStarted) {
             backendStarted = true;
-            backend = provider.create();
-            backend.open(cols, rows, new TerminalBackend.Callback() {
-                @Override
-                public void onOutput(byte[] data, int len) {
-                    if (closed) return;
-                    gotOutput = true;
-                    // 模拟器 feed 自身同步，读线程直接喂即可
-                    try {
-                        emu.feed(data, len);
-                    } catch (Throwable ignored) {
-                    }
-                    fireUpdate();
-                }
-
-                @Override
-                public void onState(int st, String message) {
-                    if (closed) return;
-                    state = st;
-                    if (message != null && !message.isEmpty()) status = message;
-                    /*
-                     * 已经有输出后再结束/出错：把结论补在终端末尾，
-                     * 用户能直接看到会话为什么退出了。
-                     */
-                    if ((st == TerminalBackend.STATE_ERROR || st == TerminalBackend.STATE_CLOSED)
-                            && gotOutput && message != null && !message.isEmpty()) {
-                        String notice = "\r\n[AuraASL] " + message + "\r\n";
-                        try {
-                            byte[] b = notice.getBytes(StandardCharsets.UTF_8);
-                            emu.feed(b, b.length);
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    fireUpdate();
-                }
-            });
-            byte[] early = pending.toByteArray();
-            pending.reset();
-            if (early.length > 0) backend.write(early);
+            startBackend(cols, rows);
         } else if (changed && backend != null) {
             backend.resize(cols, rows);
+        }
+    }
+
+    private void startBackend(final int cols, final int rows) {
+        final int myGen = generation;
+        final TerminalBackend b = provider.create();
+        backend = b;
+        b.open(cols, rows, new TerminalBackend.Callback() {
+            @Override
+            public void onOutput(byte[] data, int len) {
+                if (closed || myGen != generation) return;
+                gotOutput = true;
+                inputReady = true;
+                // 模拟器 feed 自身同步，读线程直接喂即可
+                try {
+                    emu.feed(data, len);
+                } catch (Throwable ignored) {
+                }
+                drainQueued();
+                fireUpdate();
+            }
+
+            @Override
+            public void onState(int st, String message) {
+                if (closed || myGen != generation) return;
+                state = st;
+                if (message != null && !message.isEmpty()) status = message;
+                /*
+                 * 已经有输出后再结束/出错：把结论补在终端末尾，
+                 * 用户能直接看到会话为什么退出了。
+                 */
+                if ((st == TerminalBackend.STATE_ERROR || st == TerminalBackend.STATE_CLOSED)
+                        && gotOutput && message != null && !message.isEmpty()) {
+                    feedNotice("\r\n[AuraASL] " + message + "\r\n");
+                }
+                if (st == TerminalBackend.STATE_ERROR || st == TerminalBackend.STATE_CLOSED) {
+                    /*
+                     * 排队的命令还没送出去（或刚送出去）会话就结束了：
+                     * 自动重开一次再送，别让用户的点击白费。
+                     */
+                    if (queuedLine != null && queuedRetries > 0) {
+                        synchronized (TerminalSession.this) {
+                            if (myGen != generation || closed) return;
+                            queuedRetries--;
+                            restartLocked("会话中断，正在重新打开终端…");
+                        }
+                        fireUpdate();
+                        return;
+                    }
+                }
+                fireUpdate();
+            }
+        });
+    }
+
+    /**
+     * 把一行命令交给这个终端执行（.deb 安装等）：
+     *  - 会话已结束 / 未连接：重开一个新会话，等 shell 打出提示符后再敲命令；
+     *  - 会话正在启动：排队，等第一次输出后再敲（不灌给还在启动的 init/bash）；
+     *  - 会话活着且已出过输出：立刻发送，发送前先 Ctrl+C 清掉残留输入 / 前台进程。
+     */
+    void submit(String line) {
+        if (line == null || line.isEmpty()) return;
+        synchronized (this) {
+            if (closed) return;
+            snapToBottom();
+            boolean ended = state == TerminalBackend.STATE_ERROR
+                    || state == TerminalBackend.STATE_CLOSED;
+            if (ended || backend == null) {
+                pending.reset();
+                queuedLine = line;
+                queuedInterrupt = false;
+                queuedRetries = 1;
+                restartLocked("会话已结束，正在重新打开终端…");
+            } else if (!inputReady) {
+                queuedLine = line;
+                queuedInterrupt = false;
+                queuedRetries = 1;
+                armPromptTimeout(generation);
+            } else {
+                queuedLine = line;
+                queuedInterrupt = true;
+                drainQueued();          // 已就绪：立刻发
+            }
+        }
+        fireUpdate();
+    }
+
+    /** 会话是否已经结束（出错 / 退出）—— 用来决定敲键盘时要不要先重开会话 */
+    boolean isEnded() {
+        return closed || state == TerminalBackend.STATE_ERROR
+                || state == TerminalBackend.STATE_CLOSED;
+    }
+
+    /** 重开一个会话（同一窗口、同一尺寸；旧输出保留，新会话内容接在后面） */
+    void restart(String why) {
+        synchronized (this) {
+            if (closed) return;
+            if (!isEnded() && backend != null) return;
+            if (isEnded()) {
+                queuedLine = null;
+                queuedInterrupt = false;
+                queuedRetries = 0;
+            }
+            restartLocked(why == null || why.isEmpty() ? "正在重新打开终端…" : why);
+        }
+        fireUpdate();
+    }
+
+    /** 调用方已持有 this 锁：换代 → 关旧后端 → 建新会话 */
+    private void restartLocked(String why) {
+        int cols = emu.getCols(), rows = emu.getRows();
+        if (cols < 10 || rows < 2) {
+            cols = 80;
+            rows = 24;
+        }
+        TerminalBackend old = backend;
+        backend = null;
+        generation++;
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        state = TerminalBackend.STATE_CONNECTING;
+        status = "正在重新连接 AuraASL 核心…";
+        gotOutput = false;
+        inputReady = false;
+        scrollOffset = 0;
+        if (why != null && !why.isEmpty()) feedNotice("\r\n[AuraASL] " + why + "\r\n");
+        backendStarted = true;
+        startBackend(cols, rows);
+        if (queuedLine != null || pending.size() > 0) armPromptTimeout(generation);
+    }
+
+    /**
+     * shell 已出过输出（提示符）：把排队的命令 / 提前敲的按键补发给它。
+     * 还没就绪时什么都不发，避免打到启动中的 auraasl-init / bash。
+     */
+    private void drainQueued() {
+        TerminalBackend b = backend;
+        if (b == null || closed || !inputReady) return;
+        String line = queuedLine;
+        if (line != null) {
+            queuedLine = null;
+            boolean intr = queuedInterrupt;
+            queuedInterrupt = false;
+            queuedRetries = 0;
+            try {
+                b.write(((intr ? "\u0003" : "") + line + "\r").getBytes(StandardCharsets.UTF_8));
+            } catch (Throwable ignored) {
+            }
+        }
+        byte[] early = pending.toByteArray();
+        if (early.length > 0) {
+            pending.reset();
+            try {
+                b.write(early);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 排队后有输出就立刻发；长时间一点输出都没有（极慢设备）再兜底强发 */
+    private void armPromptTimeout(final int myGen) {
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(PROMPT_TIMEOUT_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+            synchronized (TerminalSession.this) {
+                if (closed || myGen != generation || inputReady) return;
+                if (queuedLine == null && pending.size() == 0) return;
+                inputReady = true;
+                drainQueued();
+            }
+            fireUpdate();
+        }, "desk-term-prompt");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void feedNotice(String s) {
+        try {
+            byte[] b = s.getBytes(StandardCharsets.UTF_8);
+            emu.feed(b, b.length);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -98,9 +272,9 @@ final class TerminalSession {
         snapToBottom();
         if (closed) return;
         if (state == TerminalBackend.STATE_ERROR || state == TerminalBackend.STATE_CLOSED) return;
-        if (backend == null) {
-            // 会话还没第一次布局：先排队
-            if (pending.size() + data.length <= 4096) pending.write(data, 0, data.length);
+        if (backend == null || !inputReady) {
+            // 会话还没就绪（未布局 / 还在启动）：先攒着，等提示符出来补发
+            if (pending.size() + data.length <= PENDING_LIMIT) pending.write(data, 0, data.length);
             return;
         }
         try {
@@ -162,12 +336,20 @@ final class TerminalSession {
     }
 
     void close() {
-        if (closed) return;
-        closed = true;
-        if (backend != null) {
-            try {
-                backend.close();
-            } catch (Throwable ignored) {
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            queuedLine = null;
+            queuedInterrupt = false;
+            queuedRetries = 0;
+            generation++;
+            TerminalBackend b = backend;
+            backend = null;
+            if (b != null) {
+                try {
+                    b.close();
+                } catch (Throwable ignored) {
+                }
             }
         }
     }

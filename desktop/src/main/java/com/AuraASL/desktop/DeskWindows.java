@@ -764,6 +764,19 @@ final class DeskWindows {
         return w != null && w.app == APP_TERMINAL && w.term != null;
     }
 
+    /** 终端输入统一入口：会话已结束（exit / 出错）时先重开一个新会话，再交按键 */
+    private void termWrite(Win w, String s) {
+        if (w == null || w.term == null) return;
+        if (w.term.isEnded()) w.term.restart("会话已结束，正在重新打开终端…");
+        w.term.write(s);
+    }
+
+    private void termWrite(Win w, byte[] b) {
+        if (w == null || w.term == null) return;
+        if (w.term.isEnded()) w.term.restart("会话已结束，正在重新打开终端…");
+        w.term.write(b);
+    }
+
     void typeChar(char c) {
         Win w = inputTarget();
         if (w != null && w.app == APP_CLIENT) {
@@ -775,7 +788,7 @@ final class DeskWindows {
             w.buf.insert(c);
             w.followCaret = true;
         } else if (w.term != null) {
-            w.term.write(String.valueOf(c).getBytes(StandardCharsets.UTF_8));
+            termWrite(w, String.valueOf(c).getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -788,7 +801,7 @@ final class DeskWindows {
             w.buf.backspace();
             w.followCaret = true;
         } else if (w.term != null) {
-            w.term.write("\u007f");
+            termWrite(w, "\u007f");
         }
     }
 
@@ -801,7 +814,7 @@ final class DeskWindows {
             w.buf.deleteForward();
             w.followCaret = true;
         } else if (w.term != null) {
-            w.term.write("\u001b[3~");
+            termWrite(w, "\u001b[3~");
         }
     }
 
@@ -814,7 +827,7 @@ final class DeskWindows {
             w.buf.insert("  ");
             w.followCaret = true;
         } else if (w.term != null) {
-            w.term.write("\t");
+            termWrite(w, "\t");
         }
     }
 
@@ -827,7 +840,7 @@ final class DeskWindows {
             w.buf.insert('\n');
             w.followCaret = true;
         } else if (w.term != null) {
-            w.term.write("\r");
+            termWrite(w, "\r");
         }
     }
 
@@ -854,7 +867,10 @@ final class DeskWindows {
             else if (dir == KeyboardLayout.ACT_DOWN) d = 1;
             else if (dir == KeyboardLayout.ACT_LEFT) d = 2;
             else if (dir == KeyboardLayout.ACT_RIGHT) d = 3;
-            if (d >= 0) w.term.arrow(d);
+            if (d >= 0) {
+                if (w.term.isEnded()) w.term.restart("会话已结束，正在重新打开终端…");
+                w.term.arrow(d);
+            }
         }
     }
 
@@ -868,7 +884,7 @@ final class DeskWindows {
         if (!isTerminal(w)) return;
         int up = Character.toUpperCase(c);
         if (up >= '@' && up <= '_') {
-            w.term.write(new byte[]{(byte) (up & 0x1F)});
+            termWrite(w, new byte[]{(byte) (up & 0x1F)});
         }
     }
 
@@ -876,7 +892,7 @@ final class DeskWindows {
     void sendEsc() {
         Win w = inputTarget();
         if (w != null && w.app == APP_CLIENT) sendClientKey(w, "Escape");
-        else if (isTerminal(w)) w.term.write(new byte[]{0x1B});
+        else if (isTerminal(w)) termWrite(w, new byte[]{0x1B});
     }
 
     /** Alt+字符：终端里按 Meta（ESC 前缀）发送；外部窗口发 "Alt+X"；编辑器退回普通输入 */
@@ -892,7 +908,7 @@ final class DeskWindows {
             byte[] out = new byte[cs.length + 1];
             out[0] = 0x1B;
             System.arraycopy(cs, 0, out, 1, cs.length);
-            w.term.write(out);
+            termWrite(w, out);
             return;
         }
         if (w.app == APP_EDITOR) {
@@ -909,7 +925,7 @@ final class DeskWindows {
         else if (w.app == APP_EDITOR) {
             w.buf.moveLineStart();
             w.followCaret = true;
-        } else if (isTerminal(w)) w.term.write("\u001b[H");
+        } else if (isTerminal(w)) termWrite(w, "\u001b[H");
     }
 
     /** End 键：终端 ESC[F；编辑器行尾；外部窗口 "End" */
@@ -920,7 +936,7 @@ final class DeskWindows {
         else if (w.app == APP_EDITOR) {
             w.buf.moveLineEnd();
             w.followCaret = true;
-        } else if (isTerminal(w)) w.term.write("\u001b[F");
+        } else if (isTerminal(w)) termWrite(w, "\u001b[F");
     }
 
     /** PgUp / PgDn（dir=-1/+1）：终端 ESC[5~ / ESC[6~；外部窗口 "PageUp" / "PageDown" */
@@ -930,7 +946,7 @@ final class DeskWindows {
         if (w.app == APP_CLIENT) {
             sendClientKey(w, dir < 0 ? "PageUp" : "PageDown");
         } else if (isTerminal(w)) {
-            w.term.write(dir < 0 ? "\u001b[5~" : "\u001b[6~");
+            termWrite(w, dir < 0 ? "\u001b[5~" : "\u001b[6~");
         }
     }
 
@@ -1107,14 +1123,20 @@ final class DeskWindows {
         return "apt install -y " + shellQuote(path);
     }
 
-    /** 用系统终端窗口执行 apt install 安装 .deb（复用已有终端，先 Ctrl+C 清掉可能残留的输入 / 前台进程） */
+    /**
+     * 用系统终端窗口执行 apt install 安装 .deb：
+     *  - 复用活着的终端：先 Ctrl+C 清掉可能残留的输入 / 前台进程，再敲命令；
+     *  - 终端会话已结束（退出 / 出错）或正在启动：由 TerminalSession 重开 / 等提示符出来再敲，
+     *    不把字节灌给还没起来的 auraasl-init / bash（否则会被回显一下后直接断会话）。
+     */
     void installDeb(String name, String path) {
         if (path == null || path.isEmpty()) return;
         Win t = open(APP_TERMINAL);
-        if (t.term != null) {
-            t.term.write("\u0003" + debInstallCommand(path) + "\r");
-        }
-        host.hint("已在终端安装 " + (name == null ? path : name) + "…");
+        if (t.term == null) return;
+        boolean ended = t.term.isEnded();
+        t.term.submit(debInstallCommand(path));
+        host.hint((ended ? "终端会话已结束，已重新打开并安装 " : "正在终端安装 ")
+                + (name == null ? path : name) + "…");
         host.redraw();
     }
 
@@ -1895,7 +1917,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.14 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.15 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

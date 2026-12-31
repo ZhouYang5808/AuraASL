@@ -263,6 +263,75 @@ public final class DesktopCoreTest {
         check(bad.statusMessage().contains("rootfs"), "错误原因可见: " + bad.statusMessage());
         check(bad.title().contains("未连接"), "错误标题: " + bad.title());
 
+        // ---- 1.15：命令投递时机（.deb 安装）与会话结束后的自动重连 ----
+        final java.util.ArrayList<String> log2 = new java.util.ArrayList<>();
+        final java.util.ArrayList<TerminalBackend.Callback> cbs = new java.util.ArrayList<>();
+        final java.util.ArrayList<TerminalBackend> backends = new java.util.ArrayList<>();
+        final boolean[] oldClosed = {false};
+        TerminalSession.BackendProvider prov2 = () -> new TerminalBackend() {
+            final int my = backends.size();
+            @Override public void open(int cols, int rows, Callback cb) {
+                cbs.add(cb);
+            }
+            @Override public void write(byte[] data) {
+                log2.add("w" + my + ":" + new String(data, java.nio.charset.StandardCharsets.UTF_8));
+            }
+            @Override public void resize(int c, int r) {}
+            @Override public void close() {
+                if (my == 0) oldClosed[0] = true;
+            }
+        };
+        TerminalSession s2 = new TerminalSession(() -> {
+            TerminalBackend b = prov2.create();
+            backends.add(b);
+            return b;
+        }, null);
+        s2.ensureLayout(80, 24);
+        check(backends.size() == 1, "首次开会话只建一个后端");
+        // 新会话还没出提示符：命令与按键都先攒着，不灌给还在启动的 init / bash
+        s2.submit("apt install -y '/mnt/phone/Download/code_a.deb'");
+        s2.write("l");
+        check(log2.isEmpty(), "提示符前不写任何字节: " + log2);
+        byte[] prompt = "root@auraasl:~# ".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        cbs.get(0).onState(TerminalBackend.STATE_CONNECTED, "已连接核心会话 1");
+        cbs.get(0).onOutput(prompt, prompt.length);
+        check(log2.size() == 2, "提示符后补发命令与按键: " + log2);
+        check(log2.get(0).equals("w0:apt install -y '/mnt/phone/Download/code_a.deb'\r"),
+                "新会话命令不带 Ctrl+C: " + log2.get(0));
+        check(log2.get(1).equals("w0:l"), "提前敲的键按序补发: " + log2.get(1));
+
+        // 活会话：立刻执行，前面先 Ctrl+C 清残留
+        log2.clear();
+        s2.submit("echo hi");
+        check(log2.size() == 1 && log2.get(0).equals("w0:\u0003echo hi\r"),
+                "活会话立刻发且先 Ctrl+C: " + log2);
+
+        // 会话结束（exit / 出错）：重开新会话，等新提示符再送命令
+        log2.clear();
+        cbs.get(0).onState(TerminalBackend.STATE_CLOSED, "会话已结束");
+        check(s2.isEnded(), "会话结束后 isEnded");
+        s2.submit("apt install -y '/mnt/phone/Download/code_b.deb'");
+        check(oldClosed[0], "旧后端被关闭");
+        check(backends.size() == 2, "重开一个新会话: " + backends.size());
+        check(log2.isEmpty(), "新会话提示符前不发命令: " + log2);
+        cbs.get(1).onOutput(prompt, prompt.length);
+        check(log2.size() == 1 && log2.get(0).equals("w1:apt install -y '/mnt/phone/Download/code_b.deb'\r"),
+                "重开后在提示符送命令: " + log2);
+        // 旧后端迟到的回调不能污染新会话
+        cbs.get(0).onState(TerminalBackend.STATE_CLOSED, "会话已结束");
+        check(!s2.isEnded(), "旧后端迟到回调被丢弃");
+
+        // 用户敲键盘：会话已结束时先重开，按键等提示符再补发
+        log2.clear();
+        cbs.get(1).onState(TerminalBackend.STATE_CLOSED, "会话已结束");
+        s2.restart("会话已结束，正在重新打开终端…");
+        check(backends.size() == 3, "restart 新建会话: " + backends.size());
+        s2.write("ls\r");
+        check(log2.isEmpty(), "重开后提示符前按键排队: " + log2);
+        cbs.get(2).onOutput(prompt, prompt.length);
+        check(log2.size() == 1 && log2.get(0).equals("w2:ls\r"), "重开后按键补发: " + log2);
+        s2.close();
+
         // 文本缓冲：打开文件时整段载入、光标回到开头
         TextBuffer ftb = new TextBuffer();
         ftb.setText("abc\ndef");

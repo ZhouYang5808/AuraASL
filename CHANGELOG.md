@@ -2,13 +2,25 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.14**（包名 `com.AuraASL.desktop`，1.50 图形化 · .deb 打开方式修复 + 架构检测，versionCode 15）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.15**（包名 `com.AuraASL.desktop`，1.51 图形化 · 修复 .deb 安装命令没执行（终端会话自动重连 + 等提示符再输入），versionCode 16）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.35 (built Dec 31 2026 12:03:11)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.51 — 2026-12-31（图形化 · 修复 .deb「用终端安装」只回显不执行：终端会话结束时自动重开 + 等 shell 提示符再敲命令：桌面 1.15）
+
+**现象（真机截图）：点「用终端安装」后终端里只有一行 `^Capt install -y '/mnt/phone/Download/code_…_arm64.deb'` 和 `[AuraASL] 会话已结束`，apt 根本没跑，会话直接断了。**
+
+- **根因**：安装命令是直接 `write` 进终端 PTY 的，没有等 shell 就绪。① 终端窗口是新建的时候，核心的 `auraasl-init` 还在 fork bash 探针 / exec 交互式 bash，命令开头的 `\u0003`（Ctrl+C）把探针打断或让还没装好 SIGINT 处理的 bash 当场退出——tty 回显了命令，会话却结束了；② 复用的终端如果本来就「会话已结束」（exit / 出错），`TerminalSession.write` 直接丢弃，点了毫无反应。
+- **`TerminalSession` 改造**：新增 `inputReady`（收到 shell 第一次输出 = 提示符之前，键盘与命令一个字节都不往后端写，先排队）、`submit(line)`（活会话：立刻发并先 Ctrl+C 清残留；启动中：等提示符再发；已结束：自动重开新会话后排进队列）、`restart()`（换代重开、关旧后端；旧后端迟到的回调按代数丢弃，不会污染新会话）、重试一次（新会话中途又断了自动再来一次）、8 秒无输出兜底强发；`close()` 同样换代，避免关闭后迟到回调。
+- **`DeskWindows`**：`installDeb` 改用 `submit`（会话已结束时提示「终端会话已结束，已重新打开并安装 …」）；终端键盘输入统一走 `termWrite`——会话已结束后敲任意键/方向键自动重开一个新会话，不用关窗口重开。
+- **验证**：`DesktopCoreTest` 新增 14 项（提示符前不写任何字节、提示符后按序补发命令与提前敲的键、新会话命令不带 Ctrl+C、活会话立刻发且带 Ctrl+C、会话结束后重开新会话并关闭旧后端、新提示符后才送命令、旧后端迟到回调被丢弃、`restart` 与键盘触发重开）；预览机 39 张截图正常；`:desktop:assembleRelease` 通过，产物 versionCode 16 / 1.15 / `debuggable=0` / 同签名 `9a3c4075…07252c`。
+- **版本与产物**：桌面升到 **1.15**（versionCode 16），`dist/auraasl-desktop-1.15.apk` 1179026 字节，SHA-256 `9172429ec05651f6b49c5e9ec0378954aed46b0bf81a9b0621450a32c1c30565`，可直接覆盖 1.14；核心 1.35、终端 1.34、独立浏览器 1.1 未变。
+- **使用提示**：装好 1.15 后回「文件 → 共享文件夹 → Download」点 `code_…_arm64.deb` → 主按钮「用终端安装（apt install -y）」，这次终端会等提示符出来再自动敲入安装命令，apt 输出可直接在窗口里看；缺依赖就再执行 `apt -f install -y`。如果会话又结束，敲任意键或重新点一次安装都会自动开新会话重试。
+- **当前边界**：无真机环境——提示符等待与自动重开的实机时序需确认；若 apt 因无网络 / 代理拉不到依赖，终端会打印 `Failed to fetch` / `Temporary failure resolving`，把输出截图发我。
 
 ## 1.50 — 2026-12-31（图形化 · 修复 .deb「打开方式」选项不显示 + 增加安装包架构检测：桌面 1.14）
 
