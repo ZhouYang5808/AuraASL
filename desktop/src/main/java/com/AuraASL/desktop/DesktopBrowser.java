@@ -6,6 +6,8 @@ package com.AuraASL.desktop;
  */
 interface DesktopBrowser {
     void open();
+    /** 打开（必要时先创建）浏览器窗口并导航到指定网址 */
+    void openUrl(String url);
     void hide();
     boolean isVisible();
     boolean isRunning();

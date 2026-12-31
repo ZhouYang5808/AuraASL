@@ -487,6 +487,18 @@ final class BrowserWindow extends FrameLayout implements BrowserChromeView.Host 
         return s;
     }
 
+    /** 外部调用（如桌面 .deb 弹窗「下载 arm64 版」）：打开指定网址；只有起始页时直接复用该标签 */
+    public void openUrl(String url) {
+        if (url == null || url.isEmpty() || closed) return;
+        Tab t = activeTab();
+        if (t != null && t.isStart && tabs.size() == 1) {
+            t.web.loadUrl(url);
+            chromeInvalidate();
+            return;
+        }
+        addTab(url, true);
+    }
+
     private Tab addTab(String url, boolean select) {
         if (closed) return null;
         if (tabs.size() >= MAX_TABS) {

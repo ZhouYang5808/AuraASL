@@ -69,8 +69,11 @@ public final class FakeFileService implements GuestFileService {
         dirs.put("/mnt", listOf(ent("phone", true, 0)));
         dirs.put("/mnt/phone", listOf(
                 ent("Download", true, 0), ent("相机", true, 0), ent("aura-note.txt", false, 0)));
-        dirs.put("/mnt/phone/Download", listOf(ent("aura-download.txt", false, 0)));
+        dirs.put("/mnt/phone/Download", listOf(
+                ent("aura-download.txt", false, 0),
+                ent("code_1.151.1-1797643246_amd64.deb", false, 0)));
         setText("/mnt/phone/Download/aura-download.txt", "Inbox → /mnt/phone/Download\n");
+        setBinary("/mnt/phone/Download/code_1.151.1-1797643246_amd64.deb", 263L * 1024 * 1024);
         dirs.put("/mnt/phone/相机", listOf(ent("IMG_20261227.jpg", false, 0)));
         setBinary("/mnt/phone/相机/IMG_20261227.jpg", 3L * 1024 * 1024);
     }

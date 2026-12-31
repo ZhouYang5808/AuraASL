@@ -415,6 +415,30 @@ public final class PreviewMain {
         kl2.compute(W, H, topBarH, d);
         renderBrowserKeyboard(b2, kl2.panelY(), new File(dir, "35-browser-keyboard.png"));
 
+        // ---------- 1.14 .deb 打开方式（自绘弹窗 + 架构检测 / arm64 引导） ----------
+        setupGeometry(3f, 2400, 1080);
+        DesktopView v11 = new DesktopView(new Context(rawD), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v11.shimResize(W, H);
+        tap(v11, dockCx, dockTop + 6f * d + 0f * pitch + pitch / 2f);         // 打开「文件」
+        tap(v11, fwx + fpad + 3f * fcw + fcw / 2f, fgridTop + fch + fch / 2f); // 共享文件夹
+        tap(v11, fwx + fpad + 1f * fcw + fcw / 2f, fgridTop + fch / 2f);       // Download 目录
+        render(v11, W, H, new File(dir, "36-shared-download.png"));
+
+        // 架构一致（amd64 预览机）：普通「打开方式」→ 终端安装 / 文本编辑器 / 取消
+        com.AuraASL.desktop.DebPackage.overrideHostArchForPreview("amd64");
+        tap(v11, fwx + fpad + 2f * fcw + fcw / 2f, fgridTop + fch / 2f);       // code_..._amd64.deb
+        pump(v11);
+        render(v11, W, H, new File(dir, "37-deb-open-compatible.png"));
+        tap(v11, W * 0.06f, H * 0.5f);                                         // 点弹窗外遮罩关闭
+        render(v11, W, H, new File(dir, "38-deb-dialog-dismissed.png"));
+
+        // 手机真实架构（arm64）：amd64 包判为不兼容 → 引导下载 arm64 版本
+        com.AuraASL.desktop.DebPackage.overrideHostArchForPreview("arm64");
+        tap(v11, fwx + fpad + 2f * fcw + fcw / 2f, fgridTop + fch / 2f);
+        pump(v11);
+        render(v11, W, H, new File(dir, "39-deb-open-foreign.png"));
+        com.AuraASL.desktop.DebPackage.overrideHostArchForPreview(null);
+
         System.out.println("preview done");
     }
 

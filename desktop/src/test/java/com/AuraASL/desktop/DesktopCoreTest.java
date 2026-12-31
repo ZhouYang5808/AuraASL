@@ -395,7 +395,36 @@ public final class DesktopCoreTest {
         small.compute(700f * 3f, 3f, 2, true, false);
         check(small.totalH < normal.totalH - 8f * 3f, "紧凑顶栏更矮: " + small.totalH + " < " + normal.totalH);
 
-        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议 / 内嵌浏览器顶栏与地址 / 电脑网页 UA）");
+        // .deb 架构检测（桌面 1.14）：文件名 → 架构，arm64 系统上的 amd64 包判为不兼容
+        check("amd64".equals(DebPackage.archFromName("code_1.151.1-1797643246_amd64.deb")), "文件名取 amd64");
+        check("arm64".equals(DebPackage.archFromName("code_1.151.1_arm64.deb")), "文件名取 arm64");
+        check("all".equals(DebPackage.archFromName("fonts-noto_all.deb")), "架构无关包 all");
+        check(DebPackage.archFromName("code_1.151.1_arm64.deb.part") == null, ".part 不算 deb");
+        check(DebPackage.archFromName("something.deb") == null, "没有下划线架构后缀返回 null");
+        check(DebPackage.archFromName(null) == null, "null 文件名");
+        check("amd64".equals(DebPackage.normalizeArch("x86_64")) && "arm64".equals(DebPackage.normalizeArch("aarch64")),
+                "归一 x86_64→amd64 / aarch64→arm64");
+        check("arm64".equals(DebPackage.hostArch()) || "amd64".equals(DebPackage.hostArch()),
+                "宿主架构可识别: " + DebPackage.hostArch());
+        check(DebPackage.isForeign("amd64", "arm64"), "amd64 包在 arm64 上不兼容");
+        check(!DebPackage.isForeign("arm64", "arm64"), "arm64 包在 arm64 上兼容");
+        check(!DebPackage.isForeign("all", "arm64"), "all 包永远兼容");
+        check(!DebPackage.isForeign(null, "arm64"), "未知架构不拦截");
+        check(DebPackage.arm64Url("code_1.151.1-1797643246_amd64.deb")
+                .equals("https://code.visualstudio.com/sha/download?build=stable&os=linux-deb-arm64"), "VS Code arm64 下载地址");
+        check(DebPackage.arm64Url("other_amd64.deb") == null, "未知软件不给下载地址");
+        check("263 MB".equals(DebPackage.formatSize(263L * 1024 * 1024)), "体积 263 MB: " + DebPackage.formatSize(263L * 1024 * 1024));
+        check("1.2 GB".equals(DebPackage.formatSize((long) (1.2 * 1024 * 1024 * 1024))), "体积 1.2 GB");
+        check("512 B".equals(DebPackage.formatSize(512)), "体积 512 B");
+        check("1.5 KB".equals(DebPackage.formatSize(1536)), "体积 1.5 KB");
+        // 伪装成 arm64 手机的流程（预览机同样用它截图）
+        DebPackage.overrideHostArchForPreview("arm64");
+        check("arm64".equals(DebPackage.hostArch()), "覆盖宿主架构 arm64");
+        check(DebPackage.isForeign("amd64", DebPackage.hostArch()), "arm64 手机上 amd64 包不兼容");
+        check(!DebPackage.isForeign("arm64", DebPackage.hostArch()), "arm64 手机上 arm64 包兼容");
+        DebPackage.overrideHostArchForPreview(null);
+
+        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议 / 内嵌浏览器顶栏与地址 / 电脑网页 UA / .deb 架构检测）");
         else System.out.println("DesktopCoreTest FAILED: " + fails);
         if (fails > 0) System.exit(1);
     }

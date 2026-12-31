@@ -20,6 +20,8 @@ import android.view.View;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -43,6 +45,8 @@ public final class DesktopView extends View {
     private static final int G_OVERVIEW_ICON = 8;
     private static final int G_OVERVIEW_BG = 9;
     private static final int G_SEL_BTN = 10;
+    private static final int G_DEB_ITEM = 11;
+    private static final int G_DEB_BG = 12;
 
     private static final long LONG_PRESS_MS = 420;
 
@@ -113,6 +117,19 @@ public final class DesktopView extends View {
 
     private String hintText;
     private long hintUntil;
+
+    // .deb「打开方式」弹窗（自绘：部分 ROM 的系统 AlertDialog 只渲染标题 / 取消，setItems 列表不显示）
+    private boolean debDialogOpen;
+    private String debName = "", debPath = "";
+    private String debArch, debHostArch;
+    private long debSize;
+    private int[] debActions = new int[0];
+    private String[] debLabels = new String[0];
+    private final RectF debPanel = new RectF();
+    private final ArrayList<RectF> debBtnRects = new ArrayList<>();
+    private final ArrayList<String> debTextLines = new ArrayList<>();
+    private final ArrayList<Float> debTextSizes = new ArrayList<>();
+    private final ArrayList<Integer> debTextColors = new ArrayList<>();
     private int batteryPct = 100;
     private String clockText = "";
     private boolean attached;
@@ -201,23 +218,181 @@ public final class DesktopView extends View {
         readBattery();
     }
 
-    /** .deb 的「打开方式」：终端安装（apt install -y）/ 文本编辑器打开 / 取消 */
+    /** .deb 的「打开方式」（桌面 1.14 起自绘弹窗）：架构不兼容时提示并引导下载 arm64 版本 */
     private void askOpenDebDialog(final String name, final String path, final long size) {
-        try {
-            String sizeText = android.text.format.Formatter.formatShortFileSize(getContext(), size);
-            String[] items = {"用终端安装（apt install -y）", "用文本编辑器打开"};
-            new android.app.AlertDialog.Builder(getContext(),
-                    android.R.style.Theme_Material_Dialog_Alert)
-                    .setTitle("打开方式")
-                    .setMessage(name + "（" + sizeText + "）\n" + path)
-                    .setItems(items, (dialog, which) -> {
-                        if (which == 0) wins.installDeb(name, path);
-                        else if (which == 1) wins.openTextFile(name, path, size);
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
-        } catch (Throwable t) {
-            showHint("无法弹出打开方式：" + t.getMessage());
+        debName = name == null ? "" : name;
+        debPath = path == null ? "" : path;
+        debSize = size;
+        debArch = DebPackage.archFromName(debName);
+        debHostArch = DebPackage.hostArch();
+        boolean foreign = DebPackage.isForeign(debArch, debHostArch);
+        String url = foreign ? DebPackage.arm64Url(debName) : null;
+
+        ArrayList<Integer> acts = new ArrayList<>();
+        ArrayList<String> labels = new ArrayList<>();
+        if (foreign) {
+            if (url != null) {
+                acts.add(DebPackage.ACT_DOWNLOAD_ARM64);
+                labels.add("用浏览器下载 arm64 版");
+            }
+            acts.add(DebPackage.ACT_EDITOR);
+            labels.add("用文本编辑器打开");
+            if (url == null) {
+                acts.add(DebPackage.ACT_FORCE_INSTALL);
+                labels.add("仍在终端尝试安装");
+            }
+            acts.add(DebPackage.ACT_CANCEL);
+            labels.add("取消");
+        } else {
+            acts.add(DebPackage.ACT_INSTALL);
+            labels.add("用终端安装（apt install -y）");
+            acts.add(DebPackage.ACT_EDITOR);
+            labels.add("用文本编辑器打开");
+            acts.add(DebPackage.ACT_CANCEL);
+            labels.add("取消");
+        }
+        debActions = new int[acts.size()];
+        for (int i = 0; i < debActions.length; i++) debActions[i] = acts.get(i);
+        debLabels = labels.toArray(new String[0]);
+        debDialogOpen = true;
+        layoutDebDialog();
+        invalidate();
+    }
+
+    private void closeDebDialog() {
+        if (!debDialogOpen) return;
+        debDialogOpen = false;
+        debActions = new int[0];
+        debLabels = new String[0];
+        debBtnRects.clear();
+        debTextLines.clear();
+        debTextSizes.clear();
+        debTextColors.clear();
+        invalidate();
+    }
+
+    /** 计算弹窗面板、换行正文与按钮的位置（绘制与命中测试共用） */
+    private void layoutDebDialog() {
+        debTextLines.clear();
+        debTextSizes.clear();
+        debTextColors.clear();
+        debBtnRects.clear();
+        if (!debDialogOpen) return;
+        Ui u = ui;
+        float padX = 18f * d;
+        float pw = Math.min(390f * d, Math.max(120f * d, W - 48f * d));
+        float textW = pw - 2f * padX;
+
+        // 正文：文件名（大小）/ 路径 / 架构说明
+        float sName = 12.5f * d, sPath = 11.5f * d, sInfo = 12f * d;
+        addDebLines(u.t, debName + "（" + DebPackage.formatSize(debSize) + "）", 0xFFFFFFFF, sName, textW);
+        addDebLines(u.t, debPath, 0xB3FFFFFF, sPath, textW);
+        boolean foreign = DebPackage.isForeign(debArch, debHostArch);
+        if (foreign) {
+            addDebLines(u.t, "安装包架构：" + debArch + "，当前系统：" + debHostArch, 0xFFFFA07A, sInfo, textW);
+            addDebLines(u.t, "两者不兼容，直接安装会失败（需要 arm64 版本）。", 0xFFFFA07A, sInfo, textW);
+        } else if (debArch != null) {
+            addDebLines(u.t, "架构：" + debArch + "（与当前系统 " + (debHostArch == null ? "未知" : debHostArch) + " 一致）",
+                    0x99FFFFFF, sInfo, textW);
+        }
+
+        float padTop = 16f * d, padBottom = 16f * d;
+        float titleH = 26f * d, gapTitle = 10f * d, gapBtns = 16f * d;
+        float lineH = 17f * d;
+        float btnH = 38f * d, btnGap = 8f * d;
+        float textH = debTextLines.size() * lineH;
+        float btnTotalH = debLabels.length * btnH + Math.max(0, debLabels.length - 1) * btnGap;
+        float ph = padTop + titleH + gapTitle + textH + gapBtns + btnTotalH + padBottom;
+
+        float topBar = Math.max(topBarH, 0f);
+        float top = Math.max(topBar + 8f * d, (H - ph) / 2f);
+        if (top + ph > H - 4f * d) top = Math.max(topBar + 4f * d, H - 4f * d - ph);
+        float left = Math.max(4f * d, (W - pw) / 2f);
+        debPanel.set(left, top, left + pw, top + ph);
+
+        float by = top + ph - padBottom - btnTotalH;
+        for (int i = 0; i < debLabels.length; i++) {
+            RectF r = new RectF(left + padX, by, left + pw - padX, by + btnH);
+            debBtnRects.add(r);
+            by += btnH + btnGap;
+        }
+    }
+
+    /** 按宽度逐字换行后追加到弹窗正文 */
+    private void addDebLines(android.graphics.Paint p, String text, int color, float size, float maxW) {
+        p.setTypeface(Ui.SANS);
+        p.setTextSize(size);
+        p.setColor(color);
+        for (String line : wrapText(p, text == null ? "" : text, maxW)) {
+            String s = line.trim();
+            if (s.isEmpty() && !debTextLines.isEmpty()) continue;
+            debTextLines.add(line);
+            debTextSizes.add(size);
+            debTextColors.add(color);
+        }
+    }
+
+    /** 逐字符折行，适配任意长文件名 / 路径（不依赖系统 Layout） */
+    static List<String> wrapText(android.graphics.Paint p, String s, float maxW) {
+        ArrayList<String> out = new ArrayList<>();
+        if (s == null) s = "";
+        if (maxW <= 0f || s.isEmpty()) {
+            out.add(s);
+            return out;
+        }
+        int n = s.length();
+        int start = 0;
+        while (start < n) {
+            int end = start + 1;
+            while (end <= n && p.measureText(s, start, end) <= maxW) end++;
+            end--;                              // 回退到最后一个放得下的字符
+            if (end <= start) end = start + 1;  // 单个字符都超宽：至少放一个，避免死循环
+            // 路径 / 句子优先在 '/' 或空格后折行，避免出现 "…64.de" + "b" 这种断词
+            if (end < n) {
+                for (int k = end - 1; k > start; k--) {
+                    char ch = s.charAt(k);
+                    if (ch == '/' || ch == ' ' || ch == '，' || ch == '、') {
+                        end = k + 1;
+                        break;
+                    }
+                }
+            }
+            out.add(s.substring(start, end));
+            start = end;
+        }
+        if (out.isEmpty()) out.add("");
+        return out;
+    }
+
+    private void activateDebItem(int idx) {
+        if (!debDialogOpen || idx < 0 || idx >= debActions.length) {
+            closeDebDialog();
+            return;
+        }
+        int act = debActions[idx];
+        String name = debName, path = debPath;
+        long size = debSize;
+        closeDebDialog();
+        switch (act) {
+            case DebPackage.ACT_INSTALL:
+            case DebPackage.ACT_FORCE_INSTALL:
+                wins.installDeb(name, path);
+                break;
+            case DebPackage.ACT_EDITOR:
+                wins.openTextFile(name, path, size);
+                break;
+            case DebPackage.ACT_DOWNLOAD_ARM64: {
+                String url = DebPackage.arm64Url(name);
+                if (url == null) {
+                    showHint("请手动下载 arm64 版本的 .deb 安装包");
+                    break;
+                }
+                if (browser != null) browser.openUrl(url);
+                else showHint("内嵌浏览器未初始化");
+                break;
+            }
+            default:
+                break;
         }
     }
 
@@ -244,6 +419,7 @@ public final class DesktopView extends View {
             loadIconPositions();
         }
         for (int i = 0; i < 2; i++) clampIcon(i, iconX[i], iconY[i]);
+        if (debDialogOpen) layoutDebDialog();
     }
 
     // ---------------- 桌面图标位置（可拖动 + 持久化） ----------------
@@ -628,6 +804,19 @@ public final class DesktopView extends View {
         gIndex = -1;
         gWin = null;
 
+        // 自绘弹窗（.deb 打开方式）在最上层：命中按钮，或点空白关闭
+        if (debDialogOpen) {
+            for (int i = 0; i < debBtnRects.size(); i++) {
+                if (debBtnRects.get(i).contains(x, y)) {
+                    gType = G_DEB_ITEM;
+                    gIndex = i;
+                    return;
+                }
+            }
+            gType = G_DEB_BG;
+            return;
+        }
+
         if (overviewOpen) {
             int oi = overviewIconAt(x, y);
             if (oi >= 0) {
@@ -742,6 +931,12 @@ public final class DesktopView extends View {
                 break;
             case G_SEL_BTN:
                 wins.selectionAction(gWin, gIndex);
+                break;
+            case G_DEB_ITEM:
+                activateDebItem(gIndex);
+                break;
+            case G_DEB_BG:
+                closeDebDialog();
                 break;
             default:
                 break;
@@ -864,6 +1059,10 @@ public final class DesktopView extends View {
 
     /** 返回键：先关概览 → 收键盘 → 文件窗口返回上一级目录 → 关最上层窗口；都没有返回 false */
     boolean handleBack() {
+        if (debDialogOpen) {
+            closeDebDialog();
+            return true;
+        }
         if (overviewOpen) {
             overviewOpen = false;
             invalidate();
@@ -915,6 +1114,54 @@ public final class DesktopView extends View {
         if (overviewOpen) drawOverview(c);
         kb.draw(c);
         drawHint(c);
+        drawDebDialog(c);
+    }
+
+    /** 自绘「打开方式」弹窗：深色圆角面板 + 文件信息 + 架构提示 + 竖排按钮 */
+    private void drawDebDialog(Canvas c) {
+        if (!debDialogOpen) return;
+        Ui u = ui;
+        u.f.setStyle(Paint.Style.FILL);
+        u.f.setColor(0xB3000000);
+        c.drawRect(0, 0, W, H, u.f);
+
+        float padX = 18f * d;
+        float x0 = debPanel.left + padX;
+        u.fillRound(c, debPanel.left, debPanel.top, debPanel.right, debPanel.bottom, 14f * d, 0xF5262429);
+        u.strokeRound(c, debPanel.left, debPanel.top, debPanel.right, debPanel.bottom, 14f * d,
+                1f * d, 0x33FFFFFF);
+
+        // 标题
+        float titleCy = debPanel.top + 16f * d + 13f * d;
+        u.setText(u.t, 15f * d, 0xFFFFFFFF, true);
+        u.textL(c, "打开方式", x0, titleCy, u.t);
+
+        // 正文行
+        float lineH = 17f * d;
+        float ty = debPanel.top + 16f * d + 26f * d + 10f * d;
+        for (int i = 0; i < debTextLines.size(); i++) {
+            float size = i < debTextSizes.size() ? debTextSizes.get(i) : 12f * d;
+            int color = i < debTextColors.size() ? debTextColors.get(i) : 0xFFFFFFFF;
+            u.setText(u.t, size, color, false);
+            u.textL(c, debTextLines.get(i), x0, ty + lineH / 2f, u.t);
+            ty += lineH;
+        }
+
+        // 按钮
+        for (int i = 0; i < debBtnRects.size() && i < debLabels.length; i++) {
+            RectF r = debBtnRects.get(i);
+            boolean pressed = activePtr != -1 && !moved && gType == G_DEB_ITEM && gIndex == i;
+            int action = i < debActions.length ? debActions[i] : DebPackage.ACT_CANCEL;
+            int bg;
+            if (action == DebPackage.ACT_INSTALL || action == DebPackage.ACT_DOWNLOAD_ARM64) {
+                bg = pressed ? 0xFFF5793B : 0xFFE95420;
+            } else {
+                bg = pressed ? 0x4DFFFFFF : 0x24FFFFFF;
+            }
+            u.fillRound(c, r.left, r.top, r.right, r.bottom, 9f * d, bg);
+            u.setText(u.t, 12.5f * d, 0xFFFFFFFF, true);
+            u.textC(c, debLabels[i], (r.left + r.right) / 2f, (r.top + r.bottom) / 2f, u.t);
+        }
     }
 
     private void drawTopBar(Canvas c) {

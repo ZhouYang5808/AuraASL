@@ -45,6 +45,7 @@ final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.H
     private int[] bounds = new int[]{0, 0, 1, 1};
     private final ArrayList<DownloadReq> pendingDownloads = new ArrayList<>();
     private boolean askingStorage;
+    private String pendingUrl;
 
     EmbeddedBrowserController(Activity activity, FrameLayout root, DesktopView view) {
         this.activity = activity;
@@ -81,12 +82,14 @@ final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.H
             final BrowserCore c = core;
             if (c.isProxyReady()) {
                 createWindow(c);
+                flushPendingUrl();
             } else {
                 // WebView 会锁定创建时的代理配置：必须等 setProxyOverride 生效后再建窗口与
                 // WebView，否则可能沿用尚未设置 / 上一次已关闭的代理端口（页面报网络错误）。
                 c.whenProxyReady(() -> {
                     if (core != c || window != null) return;
                     createWindow(c);
+                    flushPendingUrl();
                     window.setVisibility(visible ? android.view.View.VISIBLE : android.view.View.GONE);
                     if (visible && view.keyboardOpen()) window.setKeyboardOpen(true, view.keyboardTopPx());
                     view.postInvalidate();
@@ -98,10 +101,26 @@ final class EmbeddedBrowserController implements DesktopBrowser, BrowserWindow.H
             window.setWindowBounds(bounds);
             if (window.getParent() == null) root.addView(window);
             root.bringChildToFront(window);
+            flushPendingUrl();
         }
         window.setVisibility(android.view.View.VISIBLE);
         if (view.keyboardOpen()) window.setKeyboardOpen(true, view.keyboardTopPx());
         view.postInvalidate();
+    }
+
+    @Override
+    public void openUrl(String url) {
+        if (url == null || url.isEmpty()) return;
+        pendingUrl = url;
+        open();
+    }
+
+    /** 窗口（可能刚异步创建完）就绪后，把待打开的网址交给 BrowserWindow 导航 */
+    private void flushPendingUrl() {
+        if (pendingUrl == null || window == null) return;
+        String u = pendingUrl;
+        pendingUrl = null;
+        window.openUrl(u);
     }
 
     private void createWindow(BrowserCore c) {

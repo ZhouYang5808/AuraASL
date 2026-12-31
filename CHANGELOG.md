@@ -2,13 +2,26 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.13**（包名 `com.AuraASL.desktop`，1.49 图形化 · 文件管理器 .deb 打开方式，versionCode 14）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.35**（versionCode 35）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.14**（包名 `com.AuraASL.desktop`，1.50 图形化 · .deb 打开方式修复 + 架构检测，versionCode 15）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.35 (built Dec 31 2026 12:03:11)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.50 — 2026-12-31（图形化 · 修复 .deb「打开方式」选项不显示 + 增加安装包架构检测：桌面 1.14）
+
+**修两个问题：① 真机上「打开方式」弹窗只显示标题 / 文件名 / 取消，两个选项根本没渲染（部分 ROM 的 `AlertDialog` + `setItems` 不可靠），所以既点不到「用终端安装」也点不到「文本编辑器」；② 从 VS Code 官网下到的是 `code_…_amd64.deb`（x86_64），而手机 rootfs 是 arm64，`apt install` 必然报架构不匹配——现在打开就提示并引导下载 arm64 版。**
+
+- **自绘弹窗（`DesktopView`）**：去掉系统 `AlertDialog`，改为在桌面 Canvas 上自绘深色圆角弹窗（标题「打开方式」/ 文件名 + 体积 / 路径 / 架构提示 + 竖排按钮，主按钮橙色）；点按钮执行，点弹窗外遮罩或按返回键关闭，长路径按 `/` 折行；命中测试走 `beginGesture` 最顶层的 `G_DEB_ITEM` / `G_DEB_BG`。
+- **架构检测（新增 `DebPackage.java`）**：`archFromName` 取文件名最后一个下划线后的架构词（`code_1.151.1-1797643246_amd64.deb` → amd64、`_arm64` → arm64、`_all` 架构无关），`hostArch()` 把 `os.arch`（真机 `aarch64`）归一为 `arm64`，`isForeign` 判断不兼容；未知架构不拦截。
+- **不兼容时的引导**：弹窗橙色提示「安装包架构：amd64，当前系统：arm64；两者不兼容，直接安装会失败（需要 arm64 版本）」；已知软件（VS Code `code_*.deb` / `code-insiders_*.deb`）提供主按钮「用浏览器下载 arm64 版」，点它用桌面内嵌浏览器直接打开官方 arm64 直链 `https://code.visualstudio.com/sha/download?build=stable&os=linux-deb-arm64`（下载仍进共享文件夹 `/mnt/phone/Download`，下完再回「文件」点它就能装）；未知软件则提供「仍在终端尝试安装」留后路。
+- **浏览器接口**：`DesktopBrowser` 新增 `openUrl(String)`；`EmbeddedBrowserController` 先记下待打开网址，等窗口（含代理就绪后的异步创建）建好再交给 `BrowserWindow.openUrl`——只有起始页时复用该标签，否则新建标签。
+- **验证**：`DesktopCoreTest` 新增 16 项（amd64/arm64/all 解析、`.part` 不算、`x86_64→amd64` / `aarch64→arm64`、`isForeign` 四种组合、VS Code arm64 地址、体积格式化、伪装 arm64 宿主流程全部通过）；预览机新增 4 张截图（`36-shared-download` / `37-deb-open-compatible` / `38-deb-dialog-dismissed` / `39-deb-open-foreign`，共 39 张）核对弹窗排版、长路径折行、点击遮罩关闭；`:desktop:assembleRelease` 通过，产物 versionCode 15 / 1.14 / `debuggable=0` / 同签名 `9a3c4075…07252c`。
+- **版本与产物**：桌面升到 **1.14**（versionCode 15），`dist/auraasl-desktop-1.14.apk` 1177742 字节，SHA-256 `c520078dd990bd31eb7954f1bf7ce25dd8025f3fd3947d0bfbdafc60875faf2d`，可直接覆盖 1.13；核心 1.35、终端 1.34、独立浏览器 1.1 未变。
+- **使用提示**：VS Code 官网默认给 x64 的 `.deb`，arm64 请用弹窗里的「用浏览器下载 arm64 版」或手动选 Arm64；安装输出在终端窗口里可看，缺依赖时 `apt -f install -y`。
+- **当前边界**：无真机环境——自绘弹窗与「下载 arm64 版」跳转需实机确认；架构只从文件名判断（正常 Debian 包名都带架构）；不会自动卸载已下的 amd64 包（可自行删除或留着）。
 
 ## 1.49 — 2026-12-31（图形化 · 文件管理器 .deb 打开方式：桌面 1.13 支持终端安装）
 
