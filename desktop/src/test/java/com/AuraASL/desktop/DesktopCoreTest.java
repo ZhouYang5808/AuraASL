@@ -528,23 +528,27 @@ public final class DesktopCoreTest {
         check(cmd.contains("VS Code 文件完整"), "完整时给确认提示");
         check(cmd.contains("df -h"), "仍缺失时提示看磁盘空间");
 
-        // ---- 1.22：安装改成写脚本 + dpkg -i 直装 + 缺文件从 deb 精确提取 ----
+        // ---- 1.23：不再 dpkg -i，改成按安装包清单比大小 + 只补缺失字节 + 先腾空间 ----
         String script = DeskWindows.debInstallScript();
         check(script.startsWith("#!/bin/bash"), "安装脚本带 shebang");
-        check(script.contains("dpkg -i \"$DEB\""), "用 dpkg -i 直接装，不复制 apt 缓存");
-        check(!script.contains("apt install --reinstall"), "不再依赖会再复制一份缓存的 apt --reinstall");
-        check(script.contains("/var/cache/apt/archives/*.deb"), "先清 apt 缓存里的旧 deb 腾空间");
-        check(script.contains("[ \"$f\" = \"$DEB\" ] && continue"), "清理时保留当前安装包");
-        check(script.contains("dpkg -L code"), "按 dpkg 清单找缺失文件");
-        check(script.contains("dpkg-deb --fsys-tarfile \"$DEB\""), "缺文件直接从 deb 流式提取");
-        check(script.contains("tar -x -C / -T /tmp/auraasl-code-missing.rel"), "精确补缺失文件清单");
-        check(script.contains("nls.messages.json"), "关键文件兜底包含 nls.messages.json");
-        check(script.contains("ok installed"), "验收要求 dpkg 状态为 installed");
+        check(script.contains("dpkg-deb -c \"$DEB\""), "用安装包自己的文件清单");
+        check(!script.contains("dpkg -i \"$DEB\""), "不再整包 dpkg -i（每个文件要 .dpkg-new 双倍空间）");
+        check(!script.contains("apt install -y"), "不再走 apt install（会先复制 226MB 缓存）");
+        check(script.contains("dpkg-deb --fsys-tarfile \"$DEB\""), "缺失文件从同一个 deb 流式提取");
+        check(script.contains("tar -x -C / -T /tmp/auraasl-missing"), "只解清单里缺的 / 大小不对的文件");
+        check(script.contains("find $SCAN -type f -printf '%s %p\\n'"), "按磁盘文件大小和包清单逐项比对");
+        check(script.contains("df -Pk \"$d\""), "按安装目录所在分区算可用空间");
+        check(script.contains("copilot-sdk-linux-arm64"), "空间不够时删 Copilot 运行时腾 200MB");
+        check(script.contains("LICENSES.chromium.html"), "先删许可文件等可选大块");
+        check(script.contains("bin/code-tunnel"), "再删远程隧道小程序");
+        check(script.contains("prune_locales"), "再删非英文语言包");
+        check(script.contains("/var/cache/apt/archives/*.deb"), "先清 apt 缓存里的旧 deb");
+        check(script.contains("空间不够：补齐还需要约"), "空间仍不够时明确说还差多少");
         check(script.contains("VS Code 文件完整，可以启动了"), "完整时给确认提示");
         check(script.contains("code --no-sandbox --user-data-dir=/root/.vscode"), "输出启动命令");
         check(script.contains("printf '[AuraASL] %s\\n' \"$*\""), "脚本内换行转义为真实 \\n");
         check(!script.contains("\\n\"\"\""), "脚本没有残留 Java 转义");
-        check(script.contains("du -sh /usr/share/code /var/cache/apt /var/lib/apt/lists"), "仍缺失时打印占用诊断");
+        check(script.contains("du -sh \"$APP\" /var/cache/apt /var/lib/apt/lists"), "仍缺失时打印占用诊断");
         check(DeskWindows.debScriptCommand("/mnt/phone/Download/it's code_arm64.deb")
                         .equals("bash '/root/.auraasl-install-code.sh' '/mnt/phone/Download/it'\\''s code_arm64.deb'"),
                 "脚本命令路径单引号转义正确");

@@ -2,11 +2,28 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.22**（包名 `com.AuraASL.desktop`，1.61 图形化 · VS Code 半装根治：dpkg -i 直装 + 缺文件从 deb 精确提取，versionCode 23）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.23**（包名 `com.AuraASL.desktop`，1.62 图形化 · VS Code 半装补齐：按安装包清单只补缺失字节 + 先腾空间，versionCode 24）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.38 (built Jan  1 2027 11:33:15)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.62 — 2027-01-02（图形化 · VS Code 半装补齐：按安装包清单只补缺失字节，先腾空间：桌面 1.23）
+
+**真机 1.22 仍报 `NLS MISSING: 4977` 的定位**：拿官方 `code_1.151.1-1797642995_arm64.deb` 核对，包内 2772 个文件、解包共 884MB；按字节累计 `out/nls.messages.json` 落在 **87.2%~87.4%**，它之后还有 440 个文件、约 109MB（`out/vs/**` 界面包、`product.json`、`package.json`、`resources.pak` 等）。真机上 `cli.js`（50.6% 处）还在，而 `nls.messages.json` 及其后的内容全缺 → 就是解包走到约 87% 时空间耗尽留下的半装。1.22 的两条路都过不去：`dpkg -i` 要整包重解、每个文件还先写一份 `.dpkg-new`（相当于要双倍空间，206MB 的 `code` 二进制第一步就卡死）；`apt --reinstall` 又要先复制 226MB 进缓存。
+
+- **安装脚本重写为“只补缺失字节、原地写入”（`DeskWindows.debInstallScript`）**：
+  1. 用 `dpkg-deb -c` 读安装包自带清单（路径 + 大小），`find -printf` 扫磁盘后一次 `awk` 比对，算出缺哪些文件、缺多少字节（不依赖 dpkg 数据库，也不跑 dpkg/apt）；
+  2. 只把“缺失或大小不符”的文件用 `dpkg-deb --fsys-tarfile | tar -x -C / -T` 原地解出来：不复制 deb 缓存、不建 `.dpkg-new`，只需要补齐那点字节；
+  3. 空间不够时按“越不影响启动越先删”排序腾地方：apt 缓存与软件源索引 → Download 里多余的旧 `code*.deb` → `LICENSES.chromium.html`(19MB) → `bin/code-tunnel`(13MB) → 非英文语言包(45MB) → Copilot 扩展(40MB) → `@microsoft/copilot-sdk-linux-arm64`(219MB) → npm 缓存；删掉的包内文件记入排除表，补文件时不会又装回去；
+  4. 验收：清单 0 缺失 + `cli.js / main.js / nls.messages.json / nls.messages.js / product.json` 非空，才打印“VS Code 文件完整，可以启动了”和启动命令；缺 `/usr/bin/code` 时补建链接；最后 `timeout 45 dpkg --configure -a` 尽力把 dpkg 状态补成 installed；
+  5. 空间仍不够就直接说“还差约 X MB、现在只剩 Y MB”并打印诊断，不再盲目解包。
+- **实测（真实官方包）**：Ubuntu 24.04 amd64 chroot 里用 780MB tmpfs 挂 `/usr/share/code` 模拟手机满盘，解包官方 arm64 deb 自然停在 87% 附近（`nls.messages.json` 被截断在 819200 字节，另有 295 个 0 字节文件）；运行 1.23 脚本：`缺 296 个文件，约 111 MB` → 自动清许可证/语言包/Copilot 扩展/Copilot 运行时共腾出 337MB → 原地补齐 → `解包结束（返回 0）`、`缺 0 个文件`、`nls.messages.json` 1949705 字节且 JSON 可解析、补建 `/usr/bin/code`，全程 19 秒。另用 300MB tmpfs 做失败场景：脚本正确输出“空间不够：补齐还需要约 299 MB，现在只剩 52 MB”以及 df/du 诊断，没有崩溃也没有乱解包。
+- **其它**：1.22 的单测断言改写为 1.23（脚本不含 `dpkg -i "$DEB"` / `apt install -y`，用 `dpkg-deb -c` + `tar -x -T /tmp/auraasl-missing`，按目标分区 `df -Pk` 算空间，各清理项齐全）；`DesktopCoreTest` 全通过；`:desktop:assembleRelease` 通过。
+- **版本与产物**：桌面 **1.23**（versionCode 24），release，`dist/auraasl-desktop-1.23.apk` 1186894 字节，SHA-256 `275742076afadf75bc63cf21dff78d7b6e97aaaf23e3f08ea8266b2faf3000d8`，同签名 `9a3c4075…07252c`，可直接覆盖 1.22。核心 1.38 / 终端 1.34 / 浏览器 1.1 未变。增量包 `AuraASL-桌面1.23-增量.zip`。
+- **怎么用**：装桌面 1.23 → 划掉后台重开 → 文件管理器 `Download` 点 `code_…_arm64.deb` →「用终端安装」→ 等 `[AuraASL] VS Code 文件完整，可以启动了` → 执行 `code --no-sandbox --user-data-dir=/root/.vscode`。解包期间屏幕安静是正常的，别按 Ctrl+C。
 
 ---
 

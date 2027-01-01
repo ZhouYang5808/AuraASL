@@ -1165,7 +1165,7 @@ final class DeskWindows {
 
     /**
      * 1.21 的内联兜底命令（写安装脚本失败时用）。apt 会先把 deb 复制进缓存再解包，
-     * 空间紧张时容易半装；1.22 正常走 {@link #debInstallScript()} 的 dpkg -i 直装。
+     * 空间紧张时容易半装；1.22 起正常走 {@link #debInstallScript()} 的补齐脚本（1.23 起只补缺失字节）。
      * 必须全程无人值守（debconf 预置 + noninteractive + 先续完半装）。
      */
     /**
@@ -1175,26 +1175,42 @@ final class DeskWindows {
     static final String INSTALL_SCRIPT_PATH = "/root/.auraasl-install-code.sh";
 
     /**
-     * 桌面 1.22：.deb 安装 + 半装自愈脚本（写进 guest 后由终端 bash 执行）。
+     * 桌面 1.23：.deb 补齐脚本（写进 guest 后由终端 bash 执行）。
      *
-     * 真机上 1.21 自检仍缺 nls.messages.json 的根因：apt install 会先把 226MB 的 deb
-     * 复制到 /var/cache/apt/archives，再解包 886MB（官方 1.151.1 Installed-Size）；
-     * 空间不够时解包到后段（out/nls.messages.json 排在约 86% 处）就 ENOSPC，留下半装。
-     * 之后 1.21 的 `apt install --reinstall` 又要再复制一份缓存，所以永远补不上。
-     * 这里改成：
-     *  1) 删掉 apt 缓存里的旧 deb（当前这个安装包除外），把空间腾出来；
-     *  2) dpkg -i 直接读手机共享目录里的 deb 覆盖安装，不复制缓存；半装只补缺的部分；
-     *  3) 对照 dpkg -L code 找缺失文件，用同一个 deb 流式 tar 精确补上（不联网、不重解整包）；
-     *  4) 关键文件兜底单独抽，仍不完整就打印 df / 文件清单 / 包状态，截图即可定位。
+     * 真机 1.22 装完仍报 NLS MISSING 的定位：官方 code_1.151.1_arm64.deb 装完 884MB，
+     * 按字节累计 out/nls.messages.json 正好在 87.2%~87.4% 处；真机上 cli.js（50.6%）在，
+     * 而 nls.messages.json 及它之后的约 109MB（out/vs/**、product.json、resources.pak…）
+     * 全缺或被截断——就是解包到 87% 时空间耗尽留下的半装。之后 dpkg -i 要整包重解、每个
+     * 文件还先写一份 .dpkg-new（等于要双倍空间，206MB 的 code 二进制就先过不去），
+     * apt --reinstall 又要复制 226MB 缓存，所以怎么都补不上。
+     * 这里改成“只补缺的字节、原地写入”：
+     *  1) 用 dpkg-deb -c 读安装包自带清单，和磁盘逐文件比大小（不依赖 dpkg 数据库）；
+     *  2) 缺的 / 大小不对的才补：先清 apt 缓存索引与重复安装包，空间仍不够再删
+     *     Copilot 运行时(219MB)/扩展/语言包/许可文件等可选大块，然后流式 tar 原地提取
+     *     （不建 .dpkg-new、不复制缓存，只需补齐那点字节）；
+     *  3) 补完再比一次：0 缺失且关键入口文件非空才报“可以启动了”，并打印启动命令；
+     *  4) 仍不够就打印还差多少 MB、当前可用多少 MB 和诊断行，截图即可定位。
      */
     static String debInstallScript() {
         return """
                 #!/bin/bash
-                # AuraASL desktop 1.22 — VS Code .deb 安装 + 半装自愈
+                # AuraASL desktop 1.23 — VS Code .deb 补齐器
+                # 不再跑 dpkg -i / apt install（它们要复制 226MB 缓存、还要为每个文件建 .dpkg-new 临时副本，
+                # 空间紧时必然半装）；改成：按安装包清单逐文件核对大小，只把缺的 / 大小不对的文件用 tar 原地解出来。
                 DEB="$1"
-                OUT=/usr/share/code/resources/app/out
+                APP=/usr/share/code
+                OUT="$APP/resources/app/out"
                 export DEBIAN_FRONTEND=noninteractive
+                PRUNED_LOG=""
                 say() { printf '[AuraASL] %s\\n' "$*"; }
+                free_kb() {
+                  local d="$APP" k
+                  [ -d "$d" ] || d=/
+                  k=$(df -Pk "$d" 2>/dev/null | awk 'NR==2{print $4}')
+                  case "$k" in ''|*[!0-9]*) k=0 ;; esac
+                  printf '%s\\n' "$k"
+                }
+                kb2mb() { printf '%s' $(( ($1 + 1023) / 1024 )); }
 
                 if [ -z "$DEB" ] || [ ! -f "$DEB" ]; then
                   say "给的安装包不可读（${DEB:-空}），到常见下载目录里找一下…"
@@ -1204,88 +1220,185 @@ final class DeskWindows {
                     if [ -n "$f" ]; then DEB="$f"; break; fi
                   done
                 fi
-                if [ -z "$DEB" ] || [ ! -f "$DEB" ]; then
-                  say "找不到 .deb 安装包，请重新下载后再点「用终端安装」"
+                if [ -z "$DEB" ] || [ ! -f "$DEB" ]; then say "找不到 .deb 安装包，请重新下载后再点「用终端安装」"; exit 1; fi
+                mkdir -p "$APP" 2>/dev/null
+                say "安装包：$DEB（$(stat -c %s "$DEB" 2>/dev/null) 字节）"
+
+                # 1) 从安装包自身读文件清单（路径 + 大小）；不依赖 dpkg 数据库
+                dpkg-deb -c "$DEB" > /tmp/auraasl-deb-list 2>/tmp/auraasl-deb-err
+                if [ $? -ne 0 ] || [ ! -s /tmp/auraasl-deb-list ]; then
+                  say "这个安装包读不出来（可能没下载完整）。请把它删掉，重新下载 arm64 的 .deb 再试。"
+                  head -n 3 /tmp/auraasl-deb-err 2>/dev/null
                   exit 1
                 fi
-                say "安装包：$DEB"
+                awk '$1 ~ /^-/ { size=$3; name=$6; for (i=7;i<=NF;i++) name=name" "$i; printf "%s\\t%s\\n", size, name }' /tmp/auraasl-deb-list > /tmp/auraasl-deb-files
+                say "安装包里共 $(wc -l < /tmp/auraasl-deb-files) 个文件"
 
-                # 1) 腾空间：删掉 apt 缓存里的旧 deb（当前安装包若在缓存里则保留）
-                for f in /var/cache/apt/archives/*.deb; do
-                  [ -f "$f" ] || continue
-                  [ "$f" = "$DEB" ] && continue
-                  rm -f "$f"
-                done
-                rm -rf /var/cache/apt/archives/partial/* 2>/dev/null
-                FREE=$(df -Pm / | awk 'NR==2{print $4}')
-                case "$FREE" in ''|*[!0-9]*) FREE=0 ;; esac
-                if [ "$FREE" -lt 500 ]; then
-                  say "可用空间偏小（${FREE} MB），清掉可重建的 apt 软件源索引再腾一点…"
-                  rm -rf /var/lib/apt/lists/*
-                  FREE=$(df -Pm / | awk 'NR==2{print $4}')
-                  case "$FREE" in ''|*[!0-9]*) FREE=0 ;; esac
-                fi
-                say "清理缓存后根目录可用：${FREE} MB"
+                # 2) 扫磁盘上这些文件的实际大小（一次 find+awk 比对，避免几千次 stat）
+                SCAN="$APP /usr/share/appdata /usr/share/applications /usr/share/bash-completion /usr/share/mime /usr/share/pixmaps /usr/share/zsh"
+                scan_disk() {
+                  find $SCAN -type f -printf '%s %p\\n' 2>/dev/null | awk '{ s=$1; sub(/^[0-9]+ /, ""); print s "\\t." $0 }'
+                }
+                compare_raw() { # $1 输出文件（每行 size<TAB>path）；stdout: "缺失个数 缺失字节数"
+                  scan_disk > /tmp/auraasl-disk-files
+                  rm -f "$1"
+                  awk -v out="$1" 'BEGIN{FS="\\t"}
+                    FILENAME==ARGV[1] { disk[$2]=$1; next }
+                    { if (!($2 in disk) || disk[$2] != $1) { print $1 "\\t" $2 > out; n++; b+=$1 } }
+                    END { printf "%d %d\\n", n+0, b+0 }' /tmp/auraasl-disk-files /tmp/auraasl-deb-files
+                }
+                filter_missing() { # $1 raw清单 $2 排除清单（已主动删掉的包内文件） $3 输出文件；stdout: "个数 字节数"
+                  rm -f "$3"
+                  awk -v out="$3" 'BEGIN{FS="\\t"}
+                    FILENAME==ARGV[1] { ex[$0]=1; next }
+                    { if (!($2 in ex)) { print $2 > out; n++; b+=$1 } }
+                    END { printf "%d %d\\n", n+0, b+0 }' "$2" "$1"
+                }
 
-                echo "code code/add-microsoft-repo boolean false" | debconf-set-selections 2>/dev/null
-                dpkg --configure -a >/dev/null 2>&1
-
-                # 2) 直接 dpkg -i：不复制到 apt 缓存，省 200+ MB；半装时只补缺的那部分
-                say "开始安装（dpkg -i 直接解包，不复制缓存，约 2~3 分钟，期间别按 Ctrl+C）…"
-                dpkg -i "$DEB"
-                rc=$?
-                if [ $rc -ne 0 ]; then
-                  say "dpkg 返回 $rc（若上面写着 No space left 就是空间不够），尝试补齐依赖…"
-                  apt-get -f install -y --no-install-recommends
-                fi
-                dpkg --configure -a >/dev/null 2>&1
-
-                # 3) 对照 dpkg 文件清单，把缺失文件从同一个 deb 里抽出来（不联网）
-                dpkg -L code 2>/dev/null > /tmp/auraasl-code-list
-                : > /tmp/auraasl-code-missing
-                while IFS= read -r f; do
-                  case "$f" in
-                    /usr/share/code/*) [ -e "$f" ] || printf '%s\\n' "$f" >> /tmp/auraasl-code-missing ;;
-                  esac
-                done < /tmp/auraasl-code-list
-                N=$(wc -l < /tmp/auraasl-code-missing 2>/dev/null)
-                N=${N:-0}
-                say "对照安装清单，缺失文件：$N 个"
-                if [ "$N" -gt 0 ] && [ -f "$DEB" ]; then
-                  say "从安装包里直接提取缺失文件（不用网络）…"
-                  sed 's#^/#./#' /tmp/auraasl-code-missing > /tmp/auraasl-code-missing.rel
-                  dpkg-deb --fsys-tarfile "$DEB" 2>/dev/null | tar -x -C / -T /tmp/auraasl-code-missing.rel 2>&1 | tail -n 6
-                fi
-
-                # 4) 关键文件兜底：清单为空 / 仍缺核心文件时，单独抽 5 个必用文件
-                if [ ! -s "$OUT/cli.js" ] || [ ! -s "$OUT/nls.messages.json" ] || [ ! -s "$OUT/nls.messages.js" ]; then
-                  say "关键文件不齐，单独从安装包提取…"
-                  mkdir -p "$OUT"
-                  printf './usr/share/code/resources/app/out/%s\\n' cli.js nls.messages.json nls.messages.js nls.keys.json nls.metadata.json > /tmp/auraasl-key.rel
-                  dpkg-deb --fsys-tarfile "$DEB" 2>/dev/null | tar -x -C / -T /tmp/auraasl-key.rel 2>&1 | tail -n 6
-                fi
-
-                # 5) 验收：关键文件齐 + dpkg 状态为 installed 才算真正可用
-                ok=1
-                for f in cli.js nls.messages.json nls.messages.js; do
-                  [ -s "$OUT/$f" ] || ok=0
-                done
-                ST=$(dpkg -s code 2>/dev/null | awk -F': ' '/^Status:/{print $2}')
-                case "$ST" in
-                  *"ok installed"*) ;;
-                  *) ok=0 ;;
-                esac
-                if [ "$ok" = 1 ]; then
-                  say "VS Code 文件完整，可以启动了"
-                  printf '启动命令：code --no-sandbox --user-data-dir=/root/.vscode\\n'
+                : > /tmp/auraasl-pruned
+                RES=$(compare_raw /tmp/auraasl-missing.raw)
+                NFILES=${RES%% *}
+                NEED_BYTES=${RES#* }
+                if [ "$NFILES" = 0 ]; then
+                  say "对照安装包比对：文件已齐全（0 个缺失）"
                 else
-                  say "VS Code 仍不完整，下面是诊断（截图给开发者）："
-                  say "dpkg 状态：${ST:-未安装}"
-                  df -h / 2>/dev/null
-                  ls -la "$OUT" 2>&1 | head -n 12
-                  dpkg -l code 2>&1 | tail -n 2
-                  dpkg -L code 2>/dev/null | grep -E 'cli[.]js|nls[.]messages'
-                  du -sh /usr/share/code /var/cache/apt /var/lib/apt/lists 2>/dev/null
+                  say "对照安装包比对：缺 $NFILES 个文件，约 $(kb2mb $((NEED_BYTES / 1024))) MB"
+
+                  # 3) 腾空间：空间不够（或本来就紧）时，按“越不影响启动越先删”的顺序清理，直到放得下
+                  need_kb() { printf '%s' $(( NEED_BYTES / 1024 + 16384 )); }
+                  enough() { [ "$(free_kb)" -ge "$(need_kb)" ]; }
+                  prune_path() { # $1 说明，其余为路径（包内文件记进排除表，防止又被装回去）
+                    local label="$1" p before after
+                    shift
+                    before=$(free_kb)
+                    for p in "$@"; do
+                      [ -e "$p" ] || continue
+                      find "$p" -type f -printf '%p\\n' 2>/dev/null | awk '{ print "." $0 }' >> /tmp/auraasl-pruned
+                      rm -rf "$p" 2>/dev/null
+                    done
+                    after=$(free_kb)
+                    if [ "$after" -gt "$before" ]; then
+                      say "腾空间：$label（+$(( (after - before) / 1024 )) MB，现可用 $(( after / 1024 )) MB）"
+                      PRUNED_LOG="${PRUNED_LOG}${label}；"
+                    fi
+                  }
+                  cleanup_apt() {
+                    local before after f
+                    before=$(free_kb)
+                    for f in /var/cache/apt/archives/*.deb; do
+                      [ -f "$f" ] || continue
+                      [ "$f" = "$DEB" ] && continue
+                      rm -f "$f" 2>/dev/null
+                    done
+                    rm -rf /var/cache/apt/archives/partial/* /var/lib/apt/lists/* 2>/dev/null
+                    find "$APP" -name '*.dpkg-new' -delete 2>/dev/null
+                    after=$(free_kb)
+                    if [ "$after" -gt "$before" ]; then
+                      say "腾空间：清掉 apt 缓存与软件源索引（+$(( (after - before) / 1024 )) MB，现可用 $(( after / 1024 )) MB）"
+                    fi
+                  }
+                  cleanup_dup_debs() {
+                    local before after d f any=0
+                    before=$(free_kb)
+                    d=$(dirname "$DEB")
+                    for f in "$d"/*.deb /mnt/phone/Download/*.deb /sdcard/Download/*.deb /root/Downloads/*.deb; do
+                      [ -f "$f" ] || continue
+                      [ "$f" = "$DEB" ] && continue
+                      case "$(basename "$f")" in
+                        code*|Code*|*vscode*|*VSCode*) rm -f "$f" 2>/dev/null; any=1 ;;
+                      esac
+                    done
+                    after=$(free_kb)
+                    if [ "$any" = 1 ] && [ "$after" -gt "$before" ]; then
+                      say "腾空间：删掉多余的旧安装包（+$(( (after - before) / 1024 )) MB，现可用 $(( after / 1024 )) MB）"
+                    fi
+                  }
+                  prune_locales() {
+                    local before after d f
+                    before=$(free_kb)
+                    d="$APP/locales"
+                    [ -d "$d" ] || return 0
+                    for f in "$d"/*; do
+                      [ -f "$f" ] || continue
+                      case "$f" in */en-US.pak|*/en-US.json) continue ;; esac
+                      printf '.%s\\n' "$f" >> /tmp/auraasl-pruned
+                      rm -f "$f" 2>/dev/null
+                    done
+                    after=$(free_kb)
+                    if [ "$after" -gt "$before" ]; then
+                      say "腾空间：删掉英文以外的界面语言包（+$(( (after - before) / 1024 )) MB，现可用 $(( after / 1024 )) MB）"
+                      PRUNED_LOG="${PRUNED_LOG}其他语言包；"
+                    fi
+                  }
+
+                  if ! enough; then cleanup_apt; fi
+                  if ! enough; then cleanup_dup_debs; fi
+                  if ! enough; then prune_path "Chromium 许可文件" "$APP/LICENSES.chromium.html"; fi
+                  if ! enough; then prune_path "远程隧道小程序" "$APP/bin/code-tunnel"; fi
+                  if ! enough; then prune_locales; fi
+                  if ! enough; then prune_path "Copilot 扩展" "$APP/resources/app/extensions/copilot"; fi
+                  if ! enough; then prune_path "Copilot 本地模型运行时（约 200 MB）" "$APP/resources/app/node_modules.asar.unpacked/@microsoft/copilot-sdk-linux-arm64"; fi
+                  if ! enough; then prune_path "npm 缓存" /root/.npm/_cacache /root/.cache; fi
+
+                  # 清理后重新比对（被主动删掉的包内文件不再补回）
+                  RES=$(compare_raw /tmp/auraasl-missing.raw)
+                  RES=$(filter_missing /tmp/auraasl-missing.raw /tmp/auraasl-pruned /tmp/auraasl-missing)
+                  NFILES=${RES%% *}
+                  NEED_BYTES=${RES#* }
+                  FREE_KB=$(free_kb)
+                  say "清理后可用 $(( FREE_KB / 1024 )) MB，需要补 $NFILES 个文件约 $(kb2mb $((NEED_BYTES / 1024))) MB"
+
+                  if [ "$NFILES" = 0 ]; then
+                    say "清单已对上，不用解包"
+                  elif [ "$FREE_KB" -lt $(( NEED_BYTES / 1024 + 4096 )) ]; then
+                    say "空间不够：补齐还需要约 $(kb2mb $((NEED_BYTES / 1024))) MB，现在只剩 $(( FREE_KB / 1024 )) MB"
+                    say "请删掉手机里不用的照片/视频/重复安装包腾地方，再点一次「用终端安装」"
+                  else
+                    # 4) 只把缺的/大小不对的文件用 tar 原地解出来：不复制缓存、不建 .dpkg-new，不需要双倍空间
+                    say "从安装包里原地补缺失文件（不联网、不重装整个包，约 1~3 分钟；屏幕安静是正常的，千万别按 Ctrl+C）…"
+                    ( dpkg-deb --fsys-tarfile "$DEB" 2>/tmp/auraasl-deb-err | tar -x -C / -T /tmp/auraasl-missing ) 2>/tmp/auraasl-tar-err &
+                    TPID=$!
+                    WAITED=0
+                    while kill -0 "$TPID" 2>/dev/null; do
+                      sleep 15
+                      WAITED=$((WAITED + 15))
+                      kill -0 "$TPID" 2>/dev/null || break
+                      say "…正在解包补齐（已等 ${WAITED} 秒）"
+                    done
+                    wait "$TPID"
+                    say "解包结束（返回 $?）"
+                    RES=$(compare_raw /tmp/auraasl-missing.raw)
+                    RES=$(filter_missing /tmp/auraasl-missing.raw /tmp/auraasl-pruned /tmp/auraasl-missing)
+                    NFILES=${RES%% *}
+                    NEED_BYTES=${RES#* }
+                  fi
+                fi
+
+                # 5) 验收：清单全部对上 + 关键入口文件非空
+                ok=1
+                [ "$NFILES" = 0 ] || ok=0
+                for f in "$OUT/cli.js" "$OUT/main.js" "$OUT/nls.messages.json" "$OUT/nls.messages.js" "$APP/resources/app/product.json"; do
+                  [ -s "$f" ] || ok=0
+                done
+                if [ "$ok" = 1 ]; then
+                  if [ ! -e /usr/bin/code ] && [ -x "$APP/bin/code" ]; then
+                    ln -sf "$APP/bin/code" /usr/bin/code 2>/dev/null && say "补建 /usr/bin/code 命令链接"
+                  fi
+                  say "VS Code 文件完整，可以启动了（缺 0 个文件）"
+                  printf '启动命令：code --no-sandbox --user-data-dir=/root/.vscode\\n'
+                  if [ -n "$PRUNED_LOG" ]; then
+                    say "为腾出空间已移除：${PRUNED_LOG}不影响启动，但 Copilot 等功能会没有"
+                  fi
+                  timeout 45 dpkg --configure -a </dev/null >/dev/null 2>&1
+                else
+                  say "VS Code 仍不完整（还差 $NFILES 个文件 / $(kb2mb $((NEED_BYTES / 1024))) MB），下面是诊断（截图给开发者）："
+                  say "根目录可用：$(( $(free_kb) / 1024 )) MB"
+                  head -n 5 /tmp/auraasl-missing 2>/dev/null
+                  tail -n 3 /tmp/auraasl-tar-err 2>/dev/null
+                  ls -la "$OUT/nls.messages.json" "$OUT/cli.js" "$OUT/main.js" 2>&1 | head -n 6
+                  df -h "$APP" 2>/dev/null | tail -n 2
+                  du -sh "$APP" /var/cache/apt /var/lib/apt/lists 2>/dev/null
+                  say "可删掉手机里的旧安装包/大文件后，再点一次「用终端安装」重试"
                 fi
                 """;
     }
@@ -2153,7 +2266,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.22 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.23 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {
