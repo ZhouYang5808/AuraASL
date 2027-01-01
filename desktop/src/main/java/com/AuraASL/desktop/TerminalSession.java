@@ -49,6 +49,12 @@ final class TerminalSession {
     /** 队列命令因会话中途结束而自动重开会话的重试次数 */
     private int queuedRetries;
 
+    /** 卡住自动诊断：安装命令提交后开始盯，静默够久又没回到提示符就抓一次核心现场 */
+    static final long STALL_QUIET_MS = 20000;
+    private volatile long lastOutputAt = System.currentTimeMillis();
+    private volatile boolean stallWatch;
+    private volatile boolean stallFired;
+
     TerminalSession(BackendProvider provider, Runnable onUpdate) {
         this.emu = new TerminalEmulator(80, 24);
         this.provider = provider;
@@ -79,6 +85,7 @@ final class TerminalSession {
                 if (closed || myGen != generation) return;
                 gotOutput = true;
                 inputReady = true;
+                lastOutputAt = System.currentTimeMillis();
                 // 模拟器 feed 自身同步，读线程直接喂即可
                 try {
                     emu.feed(data, len);
@@ -131,6 +138,10 @@ final class TerminalSession {
         if (line == null || line.isEmpty()) return;
         synchronized (this) {
             if (closed) return;
+            // 每次投递命令都重新开始盯卡住（.deb 安装这类可能被 debconf 提问顶住）
+            stallWatch = true;
+            stallFired = false;
+            lastOutputAt = System.currentTimeMillis();
             snapToBottom();
             boolean ended = state == TerminalBackend.STATE_ERROR
                     || state == TerminalBackend.STATE_CLOSED;
@@ -250,7 +261,7 @@ final class TerminalSession {
         t.start();
     }
 
-    private void feedNotice(String s) {
+    void feedNotice(String s) {
         try {
             byte[] b = s.getBytes(StandardCharsets.UTF_8);
             emu.feed(b, b.length);
@@ -333,6 +344,58 @@ final class TerminalSession {
             case TerminalBackend.STATE_CLOSED: return "终端 — 会话已结束";
             default: return "终端 — 连接中…";
         }
+    }
+
+    /** 末行长得像 shell 提示符吗（root@auraasl:~# / auraasl@auraasl-phone:~$）：像 = 命令跑完了 */
+    static boolean looksLikePrompt(String line) {
+        if (line == null) return false;
+        String t = line.trim();
+        if (t.isEmpty() || t.length() > 160) return false;
+        char last = t.charAt(t.length() - 1);
+        if (last != '#' && last != '$') return false;
+        return t.indexOf('@') > 0;
+    }
+
+    /**
+     * 已投递的命令是不是卡住了：静默超过 quietMs、会话还活着、末行又不是提示符。
+     * 每次投递命令只会报一次（报完自动解除监视）；回到提示符也会自动解除。
+     */
+    boolean checkInstallStall(long nowMs) {
+        return checkInstallStall(nowMs, STALL_QUIET_MS);
+    }
+
+    boolean checkInstallStall(long nowMs, long quietMs) {
+        if (closed || !stallWatch || stallFired) return false;
+        if (state == TerminalBackend.STATE_ERROR || state == TerminalBackend.STATE_CLOSED) {
+            stallWatch = false;
+            return false;
+        }
+        if (nowMs - lastOutputAt < quietMs) return false;
+        if (looksLikePrompt(emu.lastNonEmptyLine())) {
+            stallWatch = false;      // 已经回到提示符：命令早跑完了，不是卡住
+            return false;
+        }
+        stallFired = true;
+        stallWatch = false;
+        return true;
+    }
+
+    /** 抓一次核心现场（阻塞：probe + logTail，调用方必须在后台线程） */
+    String captureDiagnostic() {
+        TerminalBackend b = backend;
+        if (b == null) return "";
+        try {
+            String s = b.diagDump();
+            return s == null ? "" : s;
+        } catch (Throwable e) {
+            return "抓取现场失败：" + e;
+        }
+    }
+
+    /** 把自动诊断打到终端屏幕上（只进模拟器，不往 PTY 写字节） */
+    void showDiagnostic(String dump) {
+        feedNotice("\r\n" + StallDiag.format(dump, STALL_QUIET_MS / 1000) + "\r\n");
+        fireUpdate();
     }
 
     void close() {

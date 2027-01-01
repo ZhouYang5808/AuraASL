@@ -219,7 +219,7 @@ if command -v javac >/dev/null 2>&1; then
         "$DMAIN/TerminalEmulator.java" "$DMAIN/TerminalBackend.java" "$DMAIN/TerminalSession.java" \
         "$DMAIN/GuestFileService.java" "$DMAIN/GuestFileProto.java" \
         "$DMAIN/Ui.java" "$DMAIN/Icons.java" "$DMAIN/Wallpaper.java" \
-        "$DMAIN/DebPackage.java" "$DMAIN/ClipboardText.java" \
+        "$DMAIN/DebPackage.java" "$DMAIN/ClipboardText.java" "$DMAIN/StallDiag.java" \
         "$DMAIN/SplitKeyboard.java" "$DMAIN/DeskWindows.java" "$DMAIN/DesktopView.java" \
         "$DMAIN/ExternalInput.java" "$DMAIN/DesktopBrowser.java" "$DMAIN/BrowserChromeLayout.java" \
         "$DMAIN/BrowserChromeRenderer.java" "$DMAIN/BrowserUrl.java" \

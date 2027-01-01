@@ -232,6 +232,25 @@ public final class TerminalEmulator {
     }
 
     /**
+     * 当前可见屏上最后一个非空行的文本（去掉行尾空白）。
+     * 卡住自动诊断用：末行若还是 shell 提示符，说明命令早就跑完了，不算卡住。
+     */
+    public synchronized String lastNonEmptyLine() {
+        Screen s = cur;
+        for (int r = s.rows - 1; r >= 0; r--) {
+            int base = r * s.cols;
+            int end = base + s.cols;
+            while (end > base) {
+                char c = s.text[end - 1];
+                if (c != ' ' && c != 0 && c != '\t') break;
+                end--;
+            }
+            if (end > base) return new String(s.text, base, end - base);
+        }
+        return "";
+    }
+
+    /**
      * 把「当前可见的一屏」拷到调用方缓冲区，让绘制在锁外进行。
      *
      * 之前 onDraw 全程持有 emu 的监视器：一帧 5~10ms 就等于让读 PTY 的线程

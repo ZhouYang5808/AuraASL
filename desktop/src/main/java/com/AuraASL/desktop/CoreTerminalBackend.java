@@ -322,6 +322,28 @@ final class CoreTerminalBackend implements TerminalBackend {
         }
     }
 
+    /**
+     * 卡住自动诊断：核心的 probe() 只置标志 + 捅一下唤醒管道，监管线程下一轮
+     * （通常几毫秒，最坏一次 ppoll 超时 100ms）把现场打进环形日志；等 450ms
+     * 再取 logTail() 就稳了。
+     */
+    @Override
+    public String diagDump() {
+        IAuraCore c = core;
+        if (c == null) return "";
+        try {
+            c.probe();
+            try {
+                Thread.sleep(450);
+            } catch (InterruptedException ignored) {
+            }
+            String t = c.logTail();
+            return t == null ? "" : t;
+        } catch (Throwable e) {
+            return "抓取现场失败：" + e;
+        }
+    }
+
     private static void closeRemoteOn(IAuraCore c, int sid) {
         try {
             c.closeSession(sid);

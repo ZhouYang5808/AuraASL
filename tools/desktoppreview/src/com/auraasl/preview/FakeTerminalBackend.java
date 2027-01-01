@@ -104,6 +104,23 @@ public final class FakeTerminalBackend implements TerminalBackend {
         // 预览桩不需要真正改 winsize
     }
 
+    /** 预览机：模拟一次卡住时核心转储的现场（真实内容来自 core probe + logTail） */
+    public static final String DEMO_DUMP =
+            " 9123.118 I 性能：0 停点/秒，0 次路径改写/秒，0.0 us/停点，模式=seccomp-bpf，唤醒 管道1/信号0/超时9/自旋0\n"
+          + " 9217.004 I 现场：共 5 个访客任务，已 20043 ms 没有任何停点。state=T 表示被停住，"
+          + "state=S/D 看 wchan 定位置：sk_wait_data/poll 在等网络，do_wait 在等子进程，"
+          + "futex 在等锁，n_tty_read 就是单纯在等键盘\n"
+          + " 9217.005 I 现场：pid=3726 线程=1：S/n_tty_read/read /usr/share/debconf/frontend\n"
+          + " 9217.006 I 现场：pid=3801 线程=1：S/do_wait/wait4 dpkg\n"
+          + " 9217.007 I 现场：pid=3810 线程=1：S/do_wait/wait4 code.postinst\n"
+          + " 9217.008 I 现场：pid=3833 线程=1：S/pipe_read/read gpg\n"
+          + " 9217.009 I tty sess=1: master->/dev/pts/4 ICANON=0 ECHO=0 ISIG=1 ICRNL=0 OPOST=0\n";
+
+    @Override
+    public String diagDump() {
+        return DEMO_DUMP;
+    }
+
     @Override
     public void close() {
         closed = true;

@@ -146,6 +146,7 @@ public final class DesktopView extends View {
             if (!attached) return;
             updateClock();
             readBattery();
+            wins.pollStall();
             invalidate();
             handler.postDelayed(this, 1000);
         }
@@ -153,6 +154,9 @@ public final class DesktopView extends View {
 
     /** 全局界面缩放系数（预览机与测试共用）：实际 UI 密度 = 系统 density × 该值。 */
     public static float uiScale() { return Ui.UI_SCALE; }
+
+    /** 预览机：立刻演示一次「卡住自动诊断」打在终端上的样子 */
+    public void shimStallDiag() { wins.shimStallDiag(); invalidate(); }
 
     public DesktopView(Context ctx, TerminalBackend.Factory terminalFactory,
                        GuestFileService.Factory fileFactory) {

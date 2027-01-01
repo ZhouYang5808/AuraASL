@@ -2,13 +2,31 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.18**（包名 `com.AuraASL.desktop`，1.56 图形化 · `.deb` 安装改为全程无人值守，修复 debconf 问答卡住，versionCode 19）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.19**（包名 `com.AuraASL.desktop`，1.57 图形化 · 终端静默 20 秒自动抓核心现场打到屏幕上，卡住可自报现场，versionCode 20）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.37 (built Dec 31 2026 19:07:12)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.57 — 2027-01-01（图形化 · 终端卡住自动抓核心现场：桌面 1.19）
+
+**背景：上一版（1.18）已经把 `.deb` 安装改成全程无人值守（预置「不加微软源」+ `DEBIAN_FRONTEND=noninteractive` + 先 `dpkg --configure -a`），点一次就能装完。但「答 yes 之后卡在 60%」的根因还没在真机上抓到现场：apt 把终端切成 raw 模式、debconf Teletype 提问、postinst 里的 `gpg --dearmor` 都只在手机上跑得到，桌面一次又只能开一个终端窗口，卡住时没法另开窗口 `ps` 看是谁在挂。这一版让终端自己把现场抓出来。**
+
+- **自动诊断（不用用户做任何额外操作）**：从桌面点 `.deb` →「用终端安装」投递命令后，桌面每秒检查一次——如果终端已经 **20 秒没有任何新输出**、会话还活着、而且屏幕最后一行**不是 shell 提示符**（命令明显还没跑完），就自动向核心要一次「现场」并**直接打在终端屏幕上**：
+  - 头部：`[AuraASL] 终端 20 秒没有新输出，已自动抓取核心现场（把这张截图发给开发者即可定位）：`
+  - 正文：核心的进程现场（每个访客进程的 state / wchan / syscall，如 `S/n_tty_read/read /usr/share/debconf/frontend`、`S/pipe_read/read gpg`、`S/do_wait/wait4 dpkg`）+ PTY 模式（`ICANON/ECHO/ISIG/ICRNL/OPOST`）；
+  - 结尾：`[AuraASL] 命令还在后台跑着，先别关窗口；等不及就按 Ctrl+C 中断后再试。`
+  - 每次投递命令**只报一次**；一旦屏幕末行回到提示符（例如 `root@auraasl:~#`）就自动解除监视，正常装完不会误报。
+- **实现**：
+  - `TerminalBackend` 新增 `diagDump()`：`CoreTerminalBackend` 调核心 `probe()`（监管线程下一轮把现场打进环形日志）→ 等 450ms → 取 `logTail()`；
+  - `TerminalSession` 新增 `stallWatch/stallFired/lastOutputAt`、`checkInstallStall(now)`（静默阈值 20s、只报一次）、`looksLikePrompt()`（末行像 `…@… #/$` 即认为命令已结束）、`captureDiagnostic()`、`showDiagnostic()`（只喂模拟器，不往 PTY 写字节）；
+  - `TerminalEmulator` 新增 `lastNonEmptyLine()`；新增纯类 `StallDiag`（把 16KB 日志裁成尾巴 ~1100 字符、从整行开始、加头尾说明）；
+  - `DeskWindows.pollStall()` 由 `DesktopView` 的 1 秒 tick 驱动，抓到现场后回 UI 线程打进终端屏幕。
+- **验证**：`DesktopCoreTest` 新增 16 项断言全部通过（提示符识别：`root@auraasl:~#` / `auraasl@auraasl-phone:~$` 算提示符，进度条 / debconf 提问行 / 空行不算；`StallDiag` 头部秒数、现场内容、Ctrl+C 提示、空现场兜底、长日志按整行裁尾；会话逻辑：刚提交不算卡住、静默 20 秒判定卡住、同一次投递只报一次、能取回核心现场、诊断确实打进终端屏幕、回到提示符后不算卡住）；预览机新增 `45-terminal-stall-diag.png`（共 45 张）——终端里出现诊断头部 + 现场行（`debconf/frontend`、`dpkg`、`code.postinst`、`gpg`、`tty ICANON=0 ECHO=0`）；`:desktop:assembleRelease` 通过，产物 versionCode 20 / 1.19 / debuggable=0 / 同签名 `9a3c4075…07252c`。
+- **版本与产物**：桌面升到 **1.19**（versionCode 20），`dist/auraasl-desktop-1.19.apk` 1181218 字节，SHA-256 `b3446b394d46628abc42a64935b122f9eb1ca50051b2dd143a042e97c5715501`，可直接覆盖 1.18；核心 1.37、终端 1.34、独立浏览器 1.1 未变。
+- **使用提示**：装 1.18 及以上后，`.deb` 安装本来就不该再问 yes/no；如果以后在终端里跑命令又卡住（屏幕 20 秒没动静），终端会自己把「现场」打出来，直接截图发给开发者即可定位。上一次「答 yes 后卡住」我们已排除是「gpg 不存在/文件缺失」这类问题（`gpg --dearmor` 在标准 rootfs 上是纯过滤器、不拉起 agent），剩下的疑点集中在 apt 的 raw 模式输入转发与 debconf Teletype 前端读输入这两处，等现场抓回来就能一锤定音。
 
 ## 1.56 — 2027-01-01（图形化 · .deb 安装全程无人值守，修复 debconf 提问卡住：桌面 1.18）
 

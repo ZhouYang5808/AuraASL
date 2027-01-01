@@ -32,6 +32,13 @@ public interface TerminalBackend {
     /** 通知终端尺寸变化（调用 TIOCSWINSZ） */
     void resize(int cols, int rows);
 
+    /**
+     * 卡住自动诊断：让核心立刻转储一次「现场」（每个访客进程的 state/wchan/syscall），
+     * 再把核心日志尾巴取回来。会阻塞几百毫秒，调用方必须放后台线程。
+     * 拿不到（未连接 / 预览桩）返回空串。
+     */
+    String diagDump();
+
     /** 关闭会话并释放资源（可重复调用） */
     void close();
 }

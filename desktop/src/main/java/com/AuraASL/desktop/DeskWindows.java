@@ -1183,6 +1183,39 @@ final class DeskWindows {
      *  - 终端会话已结束（退出 / 出错）或正在启动：由 TerminalSession 重开 / 等提示符出来再敲，
      *    不把字节灌给还没起来的 auraasl-init / bash（否则会被回显一下后直接断会话）。
      */
+    /**
+     * 每秒由桌面 tick 调用：有终端刚投递过命令、静默 20 秒又没回到提示符，
+     * 就抓一次核心「现场」直接打在终端屏幕上（自动诊断，不用用户做任何操作）。
+     */
+    void pollStall() {
+        long now = System.currentTimeMillis();
+        for (int i = wins.size() - 1; i >= 0; i--) {
+            final Win w = wins.get(i);
+            if (!isTerminal(w)) continue;
+            if (!w.term.checkInstallStall(now)) continue;
+            final TerminalSession ts = w.term;
+            Thread t = new Thread(() -> {
+                String dump = ts.captureDiagnostic();
+                host.runOnUi(() -> {
+                    ts.showDiagnostic(dump);
+                    host.redraw();
+                });
+            }, "desk-stall-diag");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    /** 预览机：立刻把一次卡住诊断打到最上面的终端窗口（真实触发靠 pollStall 每秒轮询） */
+    void shimStallDiag() {
+        for (int i = wins.size() - 1; i >= 0; i--) {
+            final Win w = wins.get(i);
+            if (!isTerminal(w)) continue;
+            w.term.showDiagnostic(w.term.captureDiagnostic());
+            return;
+        }
+    }
+
     void installDeb(String name, String path) {
         if (path == null || path.isEmpty()) return;
         Win t = open(APP_TERMINAL);
@@ -1971,7 +2004,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.18 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.19 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

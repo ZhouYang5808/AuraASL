@@ -492,6 +492,15 @@ public final class PreviewMain {
         tapCtrlV(v14, kl);
         render(v14, W, H, new File(dir, "44-editor-paste.png"));
 
+        // ---------- 1.19 卡住自动诊断：安装命令静默 20 秒 → 核心现场直接打在终端上 ----------
+        setupGeometry(3f, 2400, 1080);
+        DesktopView v15 = new DesktopView(new Context(rawD), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v15.shimResize(W, H);
+        tap(v15, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
+        pump(v15);                                                   // 先画一帧让会话建起来
+        v15.shimStallDiag();
+        render(v15, W, H, new File(dir, "45-terminal-stall-diag.png"));
+
         System.out.println("preview done");
     }
 

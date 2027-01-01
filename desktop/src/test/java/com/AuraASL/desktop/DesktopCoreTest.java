@@ -174,6 +174,9 @@ public final class DesktopCoreTest {
             public void close() {
                 closed[0] = true;
             }
+
+            @Override
+            public String diagDump() { return ""; }
         };
         TerminalSession ts = new TerminalSession(provider, null);
         ts.ensureLayout(60, 20);
@@ -257,6 +260,7 @@ public final class DesktopCoreTest {
             @Override public void write(byte[] d) {}
             @Override public void resize(int c, int r) {}
             @Override public void close() {}
+            @Override public String diagDump() { return ""; }
         }, null);
         bad.ensureLayout(60, 20);
         check(bad.state() == TerminalBackend.STATE_ERROR, "错误状态");
@@ -280,6 +284,7 @@ public final class DesktopCoreTest {
             @Override public void close() {
                 if (my == 0) oldClosed[0] = true;
             }
+            @Override public String diagDump() { return ""; }
         };
         TerminalSession s2 = new TerminalSession(() -> {
             TerminalBackend b = prov2.create();
@@ -505,6 +510,51 @@ public final class DesktopCoreTest {
         check(!cmd.contains("\n"), "命令是单行，可直接交给终端");
         check(DeskWindows.debInstallCommand("/a/b.deb").startsWith("echo "), "以预置答案开头");
 
+        // ---- 1.19：卡住自动诊断（提示符识别 / 现场裁剪 / 只报一次 / 回提示符即解除） ----
+        check(TerminalSession.looksLikePrompt("root@auraasl:~# "), "识别 root 提示符");
+        check(TerminalSession.looksLikePrompt("auraasl@auraasl-phone:~$ "), "识别普通用户提示符");
+        check(!TerminalSession.looksLikePrompt("Progress: [ 60%] [########]"), "进度条不算提示符");
+        check(!TerminalSession.looksLikePrompt("Add Microsoft apt repository for Visual Studio Code? [yes/no]"), "提问行不算提示符");
+        check(!TerminalSession.looksLikePrompt(""), "空行不算提示符");
+        check(!TerminalSession.looksLikePrompt(null), "null 不算提示符");
+        String diag = StallDiag.format(" 9200.001 I 现场：共 5 个访客任务\n 9200.002 I 现场：pid=3833 gpg S/pipe_read\n", 20);
+        check(diag.contains("终端 20 秒没有新输出"), "诊断头部带秒数: " + diag);
+        check(diag.contains("现场：pid=3833 gpg"), "诊断带核心现场");
+        check(diag.contains("Ctrl+C"), "诊断给操作提示");
+        check(StallDiag.format("", 20).contains("没有返回日志"), "空现场有兜底说明");
+        check("abc".equals(StallDiag.tail("abc", 10)), "短日志原样");
+        StringBuilder bigLog = new StringBuilder();
+        for (int i = 0; i < 200; i++) bigLog.append("  line ").append(i).append(" 现场：内容\n");
+        String cut = StallDiag.tail(bigLog.toString(), 400);
+        check(cut.length() <= 400 && cut.trim().startsWith("line "), "长日志按整行裁尾: " + cut.length());
+
+        TerminalBackend quietBackend = new TerminalBackend() {
+            @Override public void open(int c, int r, Callback cb) {}
+            @Override public void write(byte[] d) {}
+            @Override public void resize(int c, int r) {}
+            @Override public void close() {}
+            @Override public String diagDump() { return "现场：demo"; }
+        };
+        TerminalSession stallS = new TerminalSession(() -> quietBackend, null);
+        stallS.ensureLayout(80, 24);
+        stallS.submit("apt install -y /mnt/phone/Download/code_arm64.deb");
+        stallS.feedNotice("root@auraasl:~# apt install -y /mnt/phone/Download/code_arm64.deb\r\n");
+        stallS.feedNotice("Progress: [ 60%] [################            ]");
+        long t0 = System.currentTimeMillis();
+        check(!stallS.checkInstallStall(t0 + 1000), "刚开始不算卡住");
+        check(stallS.checkInstallStall(t0 + 30000), "静默 20 秒判定卡住");
+        check(!stallS.checkInstallStall(t0 + 60000), "同一次投递只报一次");
+        check("现场：demo".equals(stallS.captureDiagnostic()), "能取回核心现场");
+        String beforeDiag = stallS.emulator().lastNonEmptyLine();
+        stallS.showDiagnostic("现场：demo");
+        check(!beforeDiag.equals(stallS.emulator().lastNonEmptyLine()), "诊断已经打到终端屏幕上");
+
+        TerminalSession promptS = new TerminalSession(() -> quietBackend, null);
+        promptS.ensureLayout(80, 24);
+        promptS.submit("true");
+        promptS.feedNotice("root@auraasl:~# ");
+        check(!promptS.checkInstallStall(System.currentTimeMillis() + 30000), "已回到提示符不算卡住");
+
         // 伪装成 arm64 手机的流程（预览机同样用它截图）
         DebPackage.overrideHostArchForPreview("arm64");
         check("arm64".equals(DebPackage.hostArch()), "覆盖宿主架构 arm64");
@@ -512,7 +562,7 @@ public final class DesktopCoreTest {
         check(!DebPackage.isForeign("arm64", DebPackage.hostArch()), "arm64 手机上 arm64 包兼容");
         DebPackage.overrideHostArchForPreview(null);
 
-        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议 / 内嵌浏览器顶栏与地址 / 电脑网页 UA / .deb 架构检测）");
+        if (fails == 0) System.out.println("DesktopCoreTest OK（键盘几何 / 文本缓冲 / 终端会话 / 文件协议 / 内嵌浏览器顶栏与地址 / 电脑网页 UA / .deb 架构检测 / 卡住自动诊断）");
         else System.out.println("DesktopCoreTest FAILED: " + fails);
         if (fails > 0) System.exit(1);
     }
