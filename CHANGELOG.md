@@ -2,13 +2,27 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.17**（包名 `com.AuraASL.desktop`，1.55 图形化 · 终端 / 编辑器支持 Ctrl+V 粘贴手机剪贴板，versionCode 18）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.18**（包名 `com.AuraASL.desktop`，1.56 图形化 · `.deb` 安装改为全程无人值守，修复 debconf 问答卡住，versionCode 19）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.37 (built Dec 31 2026 19:07:12)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.56 — 2027-01-01（图形化 · .deb 安装全程无人值守，修复 debconf 提问卡住：桌面 1.18）
+
+**问题（来自真机反馈）：在桌面终端装 VS Code 的 arm64 deb，apt 走到 `Configuring code` 时弹出 `Add Microsoft apt repository for Visual Studio Code? [yes/no]`，输入 yes 之后就卡住不动了（进度条停在 60%）。**
+
+- **根因**：这是 deb 安装脚本（postinst）的 debconf 交互提问；答 yes 后脚本要执行 `gpg --dearmor` 把微软签名密钥写进 `/usr/share/keyrings/microsoft.gpg` 并写 apt 源，这一步在这台手机上卡住（而且桌面一次只能开一个终端窗口，卡住后也没法另开终端排查）。手机 rootfs 根本用不上微软 apt 源。
+- **修复（桌面 1.18）**：桌面「点 `.deb` → 用终端安装」生成的命令改为全程无人值守，一条命令搞定：
+  1. `echo "code code/add-microsoft-repo boolean false" | debconf-set-selections` —— 预先把 VS Code 这个提问的答案设为 **false**，postinst 直接跳过写源和 `gpg --dearmor`；
+  2. `DEBIAN_FRONTEND=noninteractive` —— 之后任何 debconf 提问都按默认值自动通过、不读键盘，不会再停在 `[yes/no]`；
+  3. 先 `dpkg --configure -a` 续完上次卡住 / 中断留下的半装、半配置状态，再 `apt install -y`；
+  - 弹窗里的按钮文案同步改为「用终端安装（自动完成，不提问）」。
+- **验证**：`DesktopCoreTest` 新增 7 项安装命令断言全部通过（预置答案、`debconf-set-selections`、先 `dpkg --configure -a`、`DEBIAN_FRONTEND=noninteractive`、路径单引号转义、单行无换行）；预览机 44 张截图重新生成（37 弹窗显示新按钮文案）；`:desktop:assembleRelease` 通过，产物 versionCode 19 / 1.18 / debuggable=0 / 同签名 `9a3c4075…07252c`。
+- **版本与产物**：桌面升到 **1.18**（versionCode 19），`dist/auraasl-desktop-1.18.apk` 1179566 字节，SHA-256 `216614d5440975d04b31bb7212cacfc79fd84831c63462b6f471f63df7907c95`，可直接覆盖 1.17；核心 1.37、终端 1.34、独立浏览器 1.1 未变。
+- **使用提示**：装上 1.18 后在桌面文件管理器里重新点一次 `code_…_arm64.deb` →「用终端安装（自动完成，不提问）」，它会自动完成之前半装的 VS Code，不再问 yes/no，也不会再卡；装完终端会直接回到提示符，再运行 `code --no-sandbox --user-data-dir=/root/.vscode`。
 
 ## 1.55 — 2027-01-01（图形化 · 终端 / 编辑器支持 Ctrl+V 粘贴手机剪贴板：桌面 1.17）
 

@@ -1163,9 +1163,18 @@ final class DeskWindows {
         return "'" + s.replace("'", "'\\''") + "'";
     }
 
-    /** 给终端执行的一整行安装命令（apt 会装本地 deb 并自动补依赖） */
+    /**
+     * 给终端执行的一整行安装命令（apt 装本地 deb 并自动补依赖）。
+     * 必须全程无人值守：不少 deb 的 postinst 会弹 debconf 提问（VS Code 会问「加不加微软 apt 源」），
+     * 在手机单窗口终端里答完还会卡在后续导入密钥等步骤，所以：
+     *  1) 先把已知的提问预置好答案（VS Code 的 add-microsoft-repo = false，手机本来就用不上它的源）；
+     *  2) DEBIAN_FRONTEND=noninteractive 让所有 debconf 提问自动取默认值、不读键盘；
+     *  3) 先 dpkg --configure -a 续完上次被打断（半装 / 半配置）的包，再 apt install。
+     */
     static String debInstallCommand(String path) {
-        return "apt install -y " + shellQuote(path);
+        return "echo \"code code/add-microsoft-repo boolean false\" | debconf-set-selections 2>/dev/null; "
+                + "DEBIAN_FRONTEND=noninteractive dpkg --configure -a; "
+                + "DEBIAN_FRONTEND=noninteractive apt install -y " + shellQuote(path);
     }
 
     /**
@@ -1962,7 +1971,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.17 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.18 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

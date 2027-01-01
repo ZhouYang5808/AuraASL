@@ -149,7 +149,7 @@ if command -v javac >/dev/null 2>&1; then
 
   # 桌面（1.34 图形化第一步）：分体键盘几何 / 文本缓冲 / 迷你终端，纯逻辑单测
   rm -rf /tmp/auraasl_desktoptest && mkdir -p /tmp/auraasl_desktoptest
-  javac -encoding UTF-8 -d /tmp/auraasl_desktoptest -sourcepath desktop/src/main/java \
+  javac -encoding UTF-8 -d /tmp/auraasl_desktoptest -sourcepath "desktop/src/main/java:tools/desktoppreview/src" \
         desktop/src/test/java/com/AuraASL/desktop/DesktopCoreTest.java
   java -cp /tmp/auraasl_desktoptest com.AuraASL.desktop.DesktopCoreTest
 

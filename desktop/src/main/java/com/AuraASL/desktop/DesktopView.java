@@ -263,7 +263,7 @@ public final class DesktopView extends View {
             labels.add("取消");
         } else {
             acts.add(DebPackage.ACT_INSTALL);
-            labels.add("用终端安装（apt install -y）");
+            labels.add("用终端安装（自动完成，不提问）");
             acts.add(DebPackage.ACT_EDITOR);
             labels.add("用文本编辑器打开");
             acts.add(DebPackage.ACT_CANCEL);

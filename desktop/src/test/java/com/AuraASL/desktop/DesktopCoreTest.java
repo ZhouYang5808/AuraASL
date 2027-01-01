@@ -495,6 +495,16 @@ public final class DesktopCoreTest {
         check("".equals(ClipboardText.forEditor(null)) && "".equals(ClipboardText.forTerminal(null)), "null 视为空");
         check(ClipboardText.isEmpty(null) && ClipboardText.isEmpty("") && !ClipboardText.isEmpty(" "), "空判断");
 
+        // .deb 安装命令：无人值守（预置 VS Code 不加微软源 + noninteractive + 先续完半装 + 单引号转义）
+        String cmd = DeskWindows.debInstallCommand("/mnt/phone/Download/it's code_arm64.deb");
+        check(cmd.contains("code code/add-microsoft-repo boolean false"), "预置不加微软源: " + cmd);
+        check(cmd.contains("debconf-set-selections"), "用 debconf-set-selections 预置");
+        check(cmd.contains("DEBIAN_FRONTEND=noninteractive dpkg --configure -a"), "先续完半装且非交互");
+        check(cmd.contains("DEBIAN_FRONTEND=noninteractive apt install -y"), "安装走非交互");
+        check(cmd.endsWith("'/mnt/phone/Download/it'\\''s code_arm64.deb'"), "路径单引号转义正确: " + cmd);
+        check(!cmd.contains("\n"), "命令是单行，可直接交给终端");
+        check(DeskWindows.debInstallCommand("/a/b.deb").startsWith("echo "), "以预置答案开头");
+
         // 伪装成 arm64 手机的流程（预览机同样用它截图）
         DebPackage.overrideHostArchForPreview("arm64");
         check("arm64".equals(DebPackage.hostArch()), "覆盖宿主架构 arm64");
