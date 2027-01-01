@@ -54,6 +54,12 @@ final class TerminalSession {
     /** 卡住自动诊断：安装命令提交后开始盯，静默够久又没回到提示符就抓一次核心现场 */
     static final long STALL_QUIET_MS = 20000;
     /**
+     * 正在解包大文件（Terminal 末行是 "Unpacking code (…)"）时 dpkg 会几分钟没有新行输出，
+     * 云端/手机闪存上 VS Code 这种 400MB 的包要一两分钟——这段静默不算卡住，否则 1.19/1.20
+     * 会在正常解包时误报“卡住”，用户按提示 Ctrl+C 就把包截成半装（真机 nls.messages.json 缺失就是这么来的）。
+     */
+    static final long UNPACK_QUIET_MS = 180000;
+    /**
      * 活会话里投递命令前先单独发一个 Ctrl+C（清残留输入 / 前台进程）。
      * 真机踩过的坑：Ctrl+C 和命令写在同一批字节里时，tty 收到 ^C 会冲刷输入队列，
      * 紧跟的字节被吃掉一截（桌面自动安装命令被截成 "pt install …" 报 command not found，
@@ -63,6 +69,8 @@ final class TerminalSession {
     private volatile long lastOutputAt = System.currentTimeMillis();
     private volatile boolean stallWatch;
     private volatile boolean stallFired;
+    /** 这次判定卡住时实际等了多久（写进提示里的“N 秒没有新输出”） */
+    private volatile long stallQuietMs = STALL_QUIET_MS;
 
     TerminalSession(BackendProvider provider, Runnable onUpdate) {
         this.emu = new TerminalEmulator(80, 24);
@@ -151,6 +159,7 @@ final class TerminalSession {
             // 每次投递命令都重新开始盯卡住（.deb 安装这类可能被 debconf 提问顶住）
             stallWatch = true;
             stallFired = false;
+            stallQuietMs = STALL_QUIET_MS;
             lastOutputAt = System.currentTimeMillis();
             snapToBottom();
             boolean ended = state == TerminalBackend.STATE_ERROR
@@ -404,6 +413,7 @@ final class TerminalSession {
     /**
      * 已投递的命令是不是卡住了：静默超过 quietMs、会话还活着、末行又不是提示符。
      * 每次投递命令只会报一次（报完自动解除监视）；回到提示符也会自动解除。
+     * 末行是 dpkg 的 "Unpacking …" 时放宽到 UNPACK_QUIET_MS（解包大包本来就会静默很久）。
      */
     boolean checkInstallStall(long nowMs) {
         return checkInstallStall(nowMs, STALL_QUIET_MS);
@@ -415,14 +425,26 @@ final class TerminalSession {
             stallWatch = false;
             return false;
         }
-        if (nowMs - lastOutputAt < quietMs) return false;
-        if (looksLikePrompt(emu.lastNonEmptyLine())) {
+        String last = emu.lastNonEmptyLine();
+        if (looksLikePrompt(last)) {
             stallWatch = false;      // 已经回到提示符：命令早跑完了，不是卡住
             return false;
         }
+        long limit = looksLikeUnpacking(last) ? Math.max(quietMs, UNPACK_QUIET_MS) : quietMs;
+        if (nowMs - lastOutputAt < limit) return false;
+        stallQuietMs = limit;
         stallFired = true;
         stallWatch = false;
         return true;
+    }
+
+    /** 末行是不是 dpkg 的解包进度（Unpacking code (1.151…) ... / Preparing to unpack …） */
+    static boolean looksLikeUnpacking(String line) {
+        if (line == null) return false;
+        String t = line.trim();
+        if (t.isEmpty()) return false;
+        return t.startsWith("Unpacking ") || t.startsWith("Preparing to unpack ")
+                || t.contains("Unpacking ");
     }
 
     /** 抓一次核心现场（阻塞：probe + logTail，调用方必须在后台线程） */
@@ -439,7 +461,7 @@ final class TerminalSession {
 
     /** 把自动诊断打到终端屏幕上（只进模拟器，不往 PTY 写字节） */
     void showDiagnostic(String dump) {
-        feedNotice("\r\n" + StallDiag.format(dump, STALL_QUIET_MS / 1000) + "\r\n");
+        feedNotice("\r\n" + StallDiag.format(dump, stallQuietMs / 1000) + "\r\n");
         fireUpdate();
     }
 

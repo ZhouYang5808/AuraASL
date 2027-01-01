@@ -519,9 +519,14 @@ public final class DesktopCoreTest {
         check(cmd.contains("debconf-set-selections"), "用 debconf-set-selections 预置");
         check(cmd.contains("DEBIAN_FRONTEND=noninteractive dpkg --configure -a"), "先续完半装且非交互");
         check(cmd.contains("DEBIAN_FRONTEND=noninteractive apt install -y"), "安装走非交互");
-        check(cmd.endsWith("'/mnt/phone/Download/it'\\''s code_arm64.deb'"), "路径单引号转义正确: " + cmd);
+        check(cmd.contains("'/mnt/phone/Download/it'\\''s code_arm64.deb'"), "路径单引号转义正确: " + cmd);
         check(!cmd.contains("\n"), "命令是单行，可直接交给终端");
         check(DeskWindows.debInstallCommand("/a/b.deb").startsWith("echo "), "以预置答案开头");
+        // 自检自愈：装完缺 nls.messages.json 就自动 --reinstall，完整时给确认提示
+        check(cmd.contains("[ ! -s /usr/share/code/resources/app/out/nls.messages.json ]"), "缺 nls 文件会自检");
+        check(cmd.contains("apt install --reinstall -y '/mnt/phone/Download/it'\\''s code_arm64.deb'"), "自动重装补全");
+        check(cmd.contains("VS Code 文件完整"), "完整时给确认提示");
+        check(cmd.contains("df -h"), "仍缺失时提示看磁盘空间");
 
         // ---- 1.19：卡住自动诊断（提示符识别 / 现场裁剪 / 只报一次 / 回提示符即解除） ----
         check(TerminalSession.looksLikePrompt("root@auraasl:~# "), "识别 root 提示符");
@@ -567,6 +572,23 @@ public final class DesktopCoreTest {
         promptS.submit("true");
         promptS.feedNotice("root@auraasl:~# ");
         check(!promptS.checkInstallStall(System.currentTimeMillis() + 30000), "已回到提示符不算卡住");
+
+        // 1.21：解包大包（末行 Unpacking code (…)）时静默很久也不算卡住，避免误报诱导用户 Ctrl+C 造成半装
+        check(TerminalSession.looksLikeUnpacking("Unpacking code (1.151.1-1797642995) ..."), "识别 Unpacking 行");
+        check(TerminalSession.looksLikeUnpacking("Preparing to unpack .../code_arm64.deb ..."), "识别 Preparing to unpack 行");
+        check(!TerminalSession.looksLikeUnpacking("Progress: [ 60%] [####        ]"), "进度条不算 Unpacking");
+        check(!TerminalSession.looksLikeUnpacking("root@auraasl:~# "), "提示符不算 Unpacking");
+        TerminalSession unpackS = new TerminalSession(() -> quietBackend, null);
+        unpackS.ensureLayout(80, 24);
+        unpackS.submit("apt install -y /mnt/phone/Download/code_arm64.deb");
+        unpackS.feedNotice("root@auraasl:~# apt install -y /mnt/phone/Download/code_arm64.deb\r\n");
+        unpackS.feedNotice("Unpacking code (1.151.1-1797642995) ...\r\n");
+        long u0 = System.currentTimeMillis();
+        check(!unpackS.checkInstallStall(u0 + 30000), "解包期间 30 秒静默不报警");
+        check(!unpackS.checkInstallStall(u0 + TerminalSession.UNPACK_QUIET_MS - 1000), "解包期间接近 3 分钟仍不报警");
+        check(unpackS.checkInstallStall(u0 + TerminalSession.UNPACK_QUIET_MS + 1000), "解包超过 3 分钟才报警");
+        String diagBlock = StallDiag.format("现场：x", TerminalSession.UNPACK_QUIET_MS / 1000);
+        check(diagBlock.contains("180 秒"), "提示里写实际秒数: " + diagBlock.substring(0, 60));
 
         // 伪装成 arm64 手机的流程（预览机同样用它截图）
         DebPackage.overrideHostArchForPreview("arm64");

@@ -2,11 +2,26 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.20**（包名 `com.AuraASL.desktop`，1.59 图形化 · 修复自动安装命令被 Ctrl+C 冲掉一截，versionCode 21）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.21**（包名 `com.AuraASL.desktop`，1.60 图形化 · VS Code 半装自愈 + 解包不再误报卡住，versionCode 22）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.38 (built Jan  1 2027 11:33:15)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.60 — 2027-01-01（图形化 · VS Code 半装自愈 + 解包误报修复：桌面 1.21）
+
+**背景：真机装完 VS Code 启动仍报 `Error reading NLS messages file /usr/share/code/resources/app/out/nls.messages.json: ENOENT` + `NLS MISSING: 4977`。结合前一张截图里终端正显示着 1.19 的「现场」提示（末尾还写着「等不及就按 Ctrl+C 中断后再试」），真正链路是：`apt install` 解包 VS Code 这种 400MB 的大包时 dpkg 会安静一两分钟，1.19/1.20 的卡住监视只等 20 秒就误报，提示又劝用户按 Ctrl+C → 解包被打断、`nls.messages.json` 这类靠后的文件没落地；再点一次装时 dpkg 认为版本已装好直接返回，文件永远补不回来。**
+
+- **不再把「正常解包」当成卡住（`TerminalSession`）**：加大 `UNPACK_QUIET_MS = 180000`，末行是 `Unpacking …` / `Preparing to unpack …` 时把报警门槛放宽到 3 分钟（仍然会报，只是不会在正常解包时误报）；诊断文字里的秒数改为本次实际等待的秒数（`stallQuietMs`）。普通命令 / debconf 提问等场景仍按 20 秒判定，行为不变。
+- **诊断提示不再劝人中断（`StallDiag`）**：改为「命令还在后台跑着，先别关窗口；解包大文件（Unpacking…）本来就要一两分钟，请等它跑完，千万别按 Ctrl+C（中途打断会留下半装的包，之后还得重装）。确实是卡在提问/等输入再按 Ctrl+C。」
+- **安装命令自带自检 + 自愈（`DeskWindows.debInstallCommand`）**：`apt install -y` 之后检查 `/usr/share/code/resources/app/out/cli.js` 在、而 `nls.messages.json` 缺失（空文件也算缺）时，自动 `apt install --reinstall -y <同一个 deb>` 重新解包补全；最后按结果打印 `[AuraASL] VS Code 文件完整，可以启动` 或 `[AuraASL] 仍缺 nls.messages.json：多半是存储空间不足，先看 df -h / 的剩余空间`。
+- **验证**：
+  - `DesktopCoreTest` 新增/更新断言并通过：`looksLikeUnpacking` 识别 `Unpacking …` / `Preparing to unpack …`、不误认 `Progress:` 与提示符；解包期间 30 秒、179 秒都不报警，180 秒后才报；诊断文案带实际 `180 秒`；安装命令含自检、`--reinstall`、`文件完整` 提示与 `df -h` 兜底，且仍为单行、路径转义正确。
+  - 真实 Ubuntu 24.04 apt/dpkg（宿主 amd64 chroot）+ 含 `usr/share/code/resources/app/out/{cli.js,nls.messages.json}` 的测试 code 包：首次安装打印 `VS Code 文件完整，可以启动`；手动删掉 `nls.messages.json` 模拟半装后重跑同一条命令，打印 `VS Code 文件不完整…自动重新解包` → `Unpacking code (…) over (…)` → 打印 `VS Code 文件完整，可以启动`，文件恢复。
+- **版本与产物**：桌面升到 **1.21**（versionCode 22），release 变体，`dist/auraasl-desktop-1.21.apk` 1182686 字节，SHA-256 `7862f7f8a5de157af46a4ad691aebf963826d56cbe4fb77918c95f13d1af347c`，同签名 `9a3c4075…07252c`，可直接覆盖 1.20。核心 1.38 / 终端 1.34 / 浏览器 1.1 未变。另附增量包 `AuraASL-桌面1.21-增量.zip`（桌面 APK + 安装说明 + 更新日志）。
+- **怎么把手机上已半装的 VS Code 补好**：装好桌面 1.21 后，重新点一次 `Download` 里的 `code_…_arm64.deb` →「用终端安装（自动完成，不提问）」；终端会自动发现缺 `nls.messages.json` 并 `--reinstall` 重解包，看到 `[AuraASL] VS Code 文件完整，可以启动` 即可。若最后提示仍缺文件，按提示看 `df -h /` 剩余空间。
 
 ---
 

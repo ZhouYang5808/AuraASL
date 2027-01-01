@@ -1172,9 +1172,18 @@ final class DeskWindows {
      *  3) 先 dpkg --configure -a 续完上次被打断（半装 / 半配置）的包，再 apt install。
      */
     static String debInstallCommand(String path) {
+        String q = shellQuote(path);
         return "echo \"code code/add-microsoft-repo boolean false\" | debconf-set-selections 2>/dev/null; "
                 + "DEBIAN_FRONTEND=noninteractive dpkg --configure -a; "
-                + "DEBIAN_FRONTEND=noninteractive apt install -y " + shellQuote(path);
+                + "DEBIAN_FRONTEND=noninteractive apt install -y " + q + "; "
+                // 自检：VS Code 装完若少了 nls.messages.json（半装 / 中途被 Ctrl+C），自动重装一遍补全
+                + "if [ -f /usr/share/code/resources/app/out/cli.js ] && [ ! -s /usr/share/code/resources/app/out/nls.messages.json ]; then "
+                + "echo \"[AuraASL] VS Code 文件不完整（上次安装被中断过），自动重新解包，约需 1 分钟，期间别按 Ctrl+C…\"; "
+                + "DEBIAN_FRONTEND=noninteractive apt install --reinstall -y " + q + "; fi; "
+                + "if [ -f /usr/share/code/resources/app/out/cli.js ] && [ -s /usr/share/code/resources/app/out/nls.messages.json ]; then "
+                + "echo \"[AuraASL] VS Code 文件完整，可以启动\"; "
+                + "elif [ -f /usr/share/code/resources/app/out/cli.js ]; then "
+                + "echo \"[AuraASL] 仍缺 nls.messages.json：多半是存储空间不足，先看 df -h / 的剩余空间\"; fi";
     }
 
     /**
@@ -2004,7 +2013,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.20 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.21 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

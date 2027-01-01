@@ -26,7 +26,8 @@ final class StallDiag {
         } else {
             sb.append(body).append('\n');
         }
-        sb.append("[AuraASL] 命令还在后台跑着，先别关窗口；等不及就按 Ctrl+C 中断后再试。\n");
+        sb.append("[AuraASL] 命令还在后台跑着，先别关窗口；解包大文件（Unpacking…）本来就要一两分钟，请等它跑完，")
+          .append("千万别按 Ctrl+C（中途打断会留下半装的包，之后还得重装）。确实是卡在提问/等输入再按 Ctrl+C。\n");
         return sb.toString();
     }
 
