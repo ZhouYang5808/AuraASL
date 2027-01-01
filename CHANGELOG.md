@@ -2,11 +2,31 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.21**（包名 `com.AuraASL.desktop`，1.60 图形化 · VS Code 半装自愈 + 解包不再误报卡住，versionCode 22）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.22**（包名 `com.AuraASL.desktop`，1.61 图形化 · VS Code 半装根治：dpkg -i 直装 + 缺文件从 deb 精确提取，versionCode 23）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.38 (built Jan  1 2027 11:33:15)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.61 — 2027-01-02（图形化 · VS Code 半装根治：dpkg -i 直装 + 缺文件从 deb 精确提取：桌面 1.22）
+
+**背景：真机装了 1.21 重跑安装后启动仍是 `NLS MISSING: 4977` / `nls.messages.json: ENOENT`（截图里自检走完仍缺）。下载官方 `code_1.151.1-1797642995_arm64.deb` 核对：包内确实有 `/usr/share/code/resources/app/out/nls.messages.json`（1,949,705 字节），但整包 226 MB、`Installed-Size` 886 MB。`apt install` 会先把 deb 复制到 `/var/cache/apt/archives` 再解包，空间紧张时解包到 86% 处的 `out/nls.*` 就 ENOSPC 留下半装；1.21 的 `apt install --reinstall` 又要再复制一份 226 MB 缓存，所以永远补不上。**
+
+- **安装改走脚本 + `dpkg -i` 直装（`DeskWindows.installDeb` / `debInstallScript`）**：安装前把完整 bash 脚本写到 guest 的 `/root/.auraasl-install-code.sh`，终端只敲一行 `bash '/root/.auraasl-install-code.sh' '<deb>'`（避免长命令撞 tty canonical 行缓冲上限）；写脚本失败则回退 1.21 内联命令。脚本步骤：
+  1. 清 `/var/cache/apt/archives/*.deb`（保留当前安装包）与 `partial/`；清理后根目录可用 < 500 MB 时再清可重建的 `/var/lib/apt/lists/*`；
+  2. `debconf-set-selections` 预置 `add-microsoft-repo=false` + `dpkg --configure -a` 续半装，再 `dpkg -i "$DEB"`（直接读手机共享目录里的 deb，不复制缓存；半装只需补缺的部分）；失败时 `apt-get -f install -y --no-install-recommends` 补依赖；
+  3. 对照 `dpkg -L code` 逐个 `[ -e ]` 找缺失文件，用 `dpkg-deb --fsys-tarfile "$DEB" | tar -x -C / -T <缺失清单>` 精确补全（不联网、不重解整包）；再对 `cli.js / nls.messages.json / nls.messages.js / nls.keys.json / nls.metadata.json` 做兜底提取；
+  4. 验收：三个关键文件非空**且** `dpkg -s code` 状态含 `ok installed` 才打印 `VS Code 文件完整，可以启动了` + 启动命令（`code --no-sandbox --user-data-dir=/root/.vscode`）；否则打印 dpkg 状态、`df -h /`、`ls out`、`dpkg -l code`、`dpkg -L code | grep`、`du -sh /usr/share/code /var/cache/apt /var/lib/apt/lists`，截图即可定位；`No space left` 时明确提示空间不足。
+- **解包静默门槛 180 → 300 秒（`TerminalSession.UNPACK_QUIET_MS`）**：官方包 886 MB，手机 proot 重解包可能超过 3 分钟，放宽到 5 分钟避免中途弹“卡住”诊断干扰。
+- **验证**：
+  - 下载官方 arm64 deb 校验 SHA-256 与官网 `x-sha256` 一致，`dpkg-deb -c` 确认包含 `nls.messages.json / nls.messages.js / nls.keys.json / nls.metadata.json`。
+  - Ubuntu 24.04 amd64 chroot + 真实官方 out 文件（109 MB）打的 code 测试包：装好后删掉 `nls.messages.json`、`nls.messages.js`，运行脚本：`dpkg -i` 显示 `Unpacking code (1.151.1-…) over (…)` 重新解包补回两文件，打印 `VS Code 文件完整，可以启动了` + 启动命令（10.9 秒）。
+  - 用假 `dpkg -i`（直接返回 0）模拟“包状态已装但文件被删”：脚本对照清单发现 `缺失文件：3 个`，`dpkg-deb --fsys-tarfile | tar` 0.7 秒补回 3 个 NLS 文件，验收通过；同时验证缓存里保留当前安装包、删掉旧 `code-stale.deb`。
+  - `DesktopCoreTest` 新增 15 项断言全部通过（脚本 shebang、`dpkg -i`、不再依赖 `apt --reinstall`、清缓存保留当前包、缺失清单提取、关键文件兜底、`ok installed` 验收、启动命令、`\n` 转义、诊断 du、脚本命令单引号转义、5 分钟解包门槛）。
+- **版本与产物**：桌面升到 **1.22**（versionCode 23），release，`dist/auraasl-desktop-1.22.apk` 1184930 字节，SHA-256 `e0e4018cbdbd3ae80a948c90ce5dd7500750441d23c0f6ad8613f28ce8d376ed`，同签名 `9a3c4075…07252c`，可直接覆盖 1.21。核心 1.38 / 终端 1.34 / 浏览器 1.1 未变。增量包 `AuraASL-桌面1.22-增量.zip`。
+- **怎么用**：装桌面 1.22 → 划掉后台重开 → 文件管理器 `Download` 再点 `code_…_arm64.deb` →「用终端安装」。看到 `[AuraASL] VS Code 文件完整，可以启动了` 后再启动。若仍失败，终端会打印诊断行，截图反馈即可（不会再出现“无信息地仍缺”）。
 
 ---
 

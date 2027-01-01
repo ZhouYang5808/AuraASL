@@ -1164,13 +1164,138 @@ final class DeskWindows {
     }
 
     /**
-     * 给终端执行的一整行安装命令（apt 装本地 deb 并自动补依赖）。
-     * 必须全程无人值守：不少 deb 的 postinst 会弹 debconf 提问（VS Code 会问「加不加微软 apt 源」），
-     * 在手机单窗口终端里答完还会卡在后续导入密钥等步骤，所以：
-     *  1) 先把已知的提问预置好答案（VS Code 的 add-microsoft-repo = false，手机本来就用不上它的源）；
-     *  2) DEBIAN_FRONTEND=noninteractive 让所有 debconf 提问自动取默认值、不读键盘；
-     *  3) 先 dpkg --configure -a 续完上次被打断（半装 / 半配置）的包，再 apt install。
+     * 1.21 的内联兜底命令（写安装脚本失败时用）。apt 会先把 deb 复制进缓存再解包，
+     * 空间紧张时容易半装；1.22 正常走 {@link #debInstallScript()} 的 dpkg -i 直装。
+     * 必须全程无人值守（debconf 预置 + noninteractive + 先续完半装）。
      */
+    /**
+     * 1.22：安装脚本放到 guest 的固定路径，由游标终端 bash 执行，不再把几百字节塞进
+     * tty 单行输入（canonical 行缓冲有 4096 字节上限，脚本一长就会截断）。
+     */
+    static final String INSTALL_SCRIPT_PATH = "/root/.auraasl-install-code.sh";
+
+    /**
+     * 桌面 1.22：.deb 安装 + 半装自愈脚本（写进 guest 后由终端 bash 执行）。
+     *
+     * 真机上 1.21 自检仍缺 nls.messages.json 的根因：apt install 会先把 226MB 的 deb
+     * 复制到 /var/cache/apt/archives，再解包 886MB（官方 1.151.1 Installed-Size）；
+     * 空间不够时解包到后段（out/nls.messages.json 排在约 86% 处）就 ENOSPC，留下半装。
+     * 之后 1.21 的 `apt install --reinstall` 又要再复制一份缓存，所以永远补不上。
+     * 这里改成：
+     *  1) 删掉 apt 缓存里的旧 deb（当前这个安装包除外），把空间腾出来；
+     *  2) dpkg -i 直接读手机共享目录里的 deb 覆盖安装，不复制缓存；半装只补缺的部分；
+     *  3) 对照 dpkg -L code 找缺失文件，用同一个 deb 流式 tar 精确补上（不联网、不重解整包）；
+     *  4) 关键文件兜底单独抽，仍不完整就打印 df / 文件清单 / 包状态，截图即可定位。
+     */
+    static String debInstallScript() {
+        return """
+                #!/bin/bash
+                # AuraASL desktop 1.22 — VS Code .deb 安装 + 半装自愈
+                DEB="$1"
+                OUT=/usr/share/code/resources/app/out
+                export DEBIAN_FRONTEND=noninteractive
+                say() { printf '[AuraASL] %s\\n' "$*"; }
+
+                if [ -z "$DEB" ] || [ ! -f "$DEB" ]; then
+                  say "给的安装包不可读（${DEB:-空}），到常见下载目录里找一下…"
+                  for d in /mnt/phone/Download /mnt/phone/Downloads /sdcard/Download /sdcard/Downloads /root/Downloads; do
+                    [ -d "$d" ] || continue
+                    f=$(ls -t "$d"/code*.deb "$d"/*arm64*.deb 2>/dev/null | head -n 1)
+                    if [ -n "$f" ]; then DEB="$f"; break; fi
+                  done
+                fi
+                if [ -z "$DEB" ] || [ ! -f "$DEB" ]; then
+                  say "找不到 .deb 安装包，请重新下载后再点「用终端安装」"
+                  exit 1
+                fi
+                say "安装包：$DEB"
+
+                # 1) 腾空间：删掉 apt 缓存里的旧 deb（当前安装包若在缓存里则保留）
+                for f in /var/cache/apt/archives/*.deb; do
+                  [ -f "$f" ] || continue
+                  [ "$f" = "$DEB" ] && continue
+                  rm -f "$f"
+                done
+                rm -rf /var/cache/apt/archives/partial/* 2>/dev/null
+                FREE=$(df -Pm / | awk 'NR==2{print $4}')
+                case "$FREE" in ''|*[!0-9]*) FREE=0 ;; esac
+                if [ "$FREE" -lt 500 ]; then
+                  say "可用空间偏小（${FREE} MB），清掉可重建的 apt 软件源索引再腾一点…"
+                  rm -rf /var/lib/apt/lists/*
+                  FREE=$(df -Pm / | awk 'NR==2{print $4}')
+                  case "$FREE" in ''|*[!0-9]*) FREE=0 ;; esac
+                fi
+                say "清理缓存后根目录可用：${FREE} MB"
+
+                echo "code code/add-microsoft-repo boolean false" | debconf-set-selections 2>/dev/null
+                dpkg --configure -a >/dev/null 2>&1
+
+                # 2) 直接 dpkg -i：不复制到 apt 缓存，省 200+ MB；半装时只补缺的那部分
+                say "开始安装（dpkg -i 直接解包，不复制缓存，约 2~3 分钟，期间别按 Ctrl+C）…"
+                dpkg -i "$DEB"
+                rc=$?
+                if [ $rc -ne 0 ]; then
+                  say "dpkg 返回 $rc（若上面写着 No space left 就是空间不够），尝试补齐依赖…"
+                  apt-get -f install -y --no-install-recommends
+                fi
+                dpkg --configure -a >/dev/null 2>&1
+
+                # 3) 对照 dpkg 文件清单，把缺失文件从同一个 deb 里抽出来（不联网）
+                dpkg -L code 2>/dev/null > /tmp/auraasl-code-list
+                : > /tmp/auraasl-code-missing
+                while IFS= read -r f; do
+                  case "$f" in
+                    /usr/share/code/*) [ -e "$f" ] || printf '%s\\n' "$f" >> /tmp/auraasl-code-missing ;;
+                  esac
+                done < /tmp/auraasl-code-list
+                N=$(wc -l < /tmp/auraasl-code-missing 2>/dev/null)
+                N=${N:-0}
+                say "对照安装清单，缺失文件：$N 个"
+                if [ "$N" -gt 0 ] && [ -f "$DEB" ]; then
+                  say "从安装包里直接提取缺失文件（不用网络）…"
+                  sed 's#^/#./#' /tmp/auraasl-code-missing > /tmp/auraasl-code-missing.rel
+                  dpkg-deb --fsys-tarfile "$DEB" 2>/dev/null | tar -x -C / -T /tmp/auraasl-code-missing.rel 2>&1 | tail -n 6
+                fi
+
+                # 4) 关键文件兜底：清单为空 / 仍缺核心文件时，单独抽 5 个必用文件
+                if [ ! -s "$OUT/cli.js" ] || [ ! -s "$OUT/nls.messages.json" ] || [ ! -s "$OUT/nls.messages.js" ]; then
+                  say "关键文件不齐，单独从安装包提取…"
+                  mkdir -p "$OUT"
+                  printf './usr/share/code/resources/app/out/%s\\n' cli.js nls.messages.json nls.messages.js nls.keys.json nls.metadata.json > /tmp/auraasl-key.rel
+                  dpkg-deb --fsys-tarfile "$DEB" 2>/dev/null | tar -x -C / -T /tmp/auraasl-key.rel 2>&1 | tail -n 6
+                fi
+
+                # 5) 验收：关键文件齐 + dpkg 状态为 installed 才算真正可用
+                ok=1
+                for f in cli.js nls.messages.json nls.messages.js; do
+                  [ -s "$OUT/$f" ] || ok=0
+                done
+                ST=$(dpkg -s code 2>/dev/null | awk -F': ' '/^Status:/{print $2}')
+                case "$ST" in
+                  *"ok installed"*) ;;
+                  *) ok=0 ;;
+                esac
+                if [ "$ok" = 1 ]; then
+                  say "VS Code 文件完整，可以启动了"
+                  printf '启动命令：code --no-sandbox --user-data-dir=/root/.vscode\\n'
+                else
+                  say "VS Code 仍不完整，下面是诊断（截图给开发者）："
+                  say "dpkg 状态：${ST:-未安装}"
+                  df -h / 2>/dev/null
+                  ls -la "$OUT" 2>&1 | head -n 12
+                  dpkg -l code 2>&1 | tail -n 2
+                  dpkg -L code 2>/dev/null | grep -E 'cli[.]js|nls[.]messages'
+                  du -sh /usr/share/code /var/cache/apt /var/lib/apt/lists 2>/dev/null
+                fi
+                """;
+    }
+
+    /** 终端里实际敲的命令：bash /root/.auraasl-install-code.sh '<deb 路径>' */
+    static String debScriptCommand(String path) {
+        return "bash " + shellQuote(INSTALL_SCRIPT_PATH) + " " + shellQuote(path);
+    }
+
+    /** 1.21 的内联命令（写脚本失败时回退用） */
     static String debInstallCommand(String path) {
         String q = shellQuote(path);
         return "echo \"code code/add-microsoft-repo boolean false\" | debconf-set-selections 2>/dev/null; "
@@ -1227,12 +1352,27 @@ final class DeskWindows {
 
     void installDeb(String name, String path) {
         if (path == null || path.isEmpty()) return;
-        Win t = open(APP_TERMINAL);
+        final Win t = open(APP_TERMINAL);
         if (t.term == null) return;
+        final String label = name == null ? path : name;
+        if (fileService != null) {
+            // 1.22：先把完整脚本写进 guest（避免长命令塞进 tty 单行缓冲被截断），成功后终端只敲一行 bash
+            host.hint("正在准备安装 " + label + "…");
+            fileService.write(INSTALL_SCRIPT_PATH, debInstallScript(), (p, ok, error) -> host.runOnUi(() -> {
+                if (t.term == null || !wins.contains(t)) return;
+                boolean ended = t.term.isEnded();
+                t.term.submit(ok ? debScriptCommand(path) : debInstallCommand(path));
+                host.hint((ended ? "终端会话已结束，已重新打开并安装 " : "正在终端安装 ")
+                        + label + "…");
+                host.redraw();
+            }));
+            host.redraw();
+            return;
+        }
+        // 没有文件服务（预览/老接口）：直接回退到 1.21 的内联安装命令
         boolean ended = t.term.isEnded();
         t.term.submit(debInstallCommand(path));
-        host.hint((ended ? "终端会话已结束，已重新打开并安装 " : "正在终端安装 ")
-                + (name == null ? path : name) + "…");
+        host.hint((ended ? "终端会话已结束，已重新打开并安装 " : "正在终端安装 ") + label + "…");
         host.redraw();
     }
 
@@ -2013,7 +2153,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.21 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.22 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

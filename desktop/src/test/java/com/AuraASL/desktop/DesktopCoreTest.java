@@ -528,6 +528,27 @@ public final class DesktopCoreTest {
         check(cmd.contains("VS Code 文件完整"), "完整时给确认提示");
         check(cmd.contains("df -h"), "仍缺失时提示看磁盘空间");
 
+        // ---- 1.22：安装改成写脚本 + dpkg -i 直装 + 缺文件从 deb 精确提取 ----
+        String script = DeskWindows.debInstallScript();
+        check(script.startsWith("#!/bin/bash"), "安装脚本带 shebang");
+        check(script.contains("dpkg -i \"$DEB\""), "用 dpkg -i 直接装，不复制 apt 缓存");
+        check(!script.contains("apt install --reinstall"), "不再依赖会再复制一份缓存的 apt --reinstall");
+        check(script.contains("/var/cache/apt/archives/*.deb"), "先清 apt 缓存里的旧 deb 腾空间");
+        check(script.contains("[ \"$f\" = \"$DEB\" ] && continue"), "清理时保留当前安装包");
+        check(script.contains("dpkg -L code"), "按 dpkg 清单找缺失文件");
+        check(script.contains("dpkg-deb --fsys-tarfile \"$DEB\""), "缺文件直接从 deb 流式提取");
+        check(script.contains("tar -x -C / -T /tmp/auraasl-code-missing.rel"), "精确补缺失文件清单");
+        check(script.contains("nls.messages.json"), "关键文件兜底包含 nls.messages.json");
+        check(script.contains("ok installed"), "验收要求 dpkg 状态为 installed");
+        check(script.contains("VS Code 文件完整，可以启动了"), "完整时给确认提示");
+        check(script.contains("code --no-sandbox --user-data-dir=/root/.vscode"), "输出启动命令");
+        check(script.contains("printf '[AuraASL] %s\\n' \"$*\""), "脚本内换行转义为真实 \\n");
+        check(!script.contains("\\n\"\"\""), "脚本没有残留 Java 转义");
+        check(script.contains("du -sh /usr/share/code /var/cache/apt /var/lib/apt/lists"), "仍缺失时打印占用诊断");
+        check(DeskWindows.debScriptCommand("/mnt/phone/Download/it's code_arm64.deb")
+                        .equals("bash '/root/.auraasl-install-code.sh' '/mnt/phone/Download/it'\\''s code_arm64.deb'"),
+                "脚本命令路径单引号转义正确");
+
         // ---- 1.19：卡住自动诊断（提示符识别 / 现场裁剪 / 只报一次 / 回提示符即解除） ----
         check(TerminalSession.looksLikePrompt("root@auraasl:~# "), "识别 root 提示符");
         check(TerminalSession.looksLikePrompt("auraasl@auraasl-phone:~$ "), "识别普通用户提示符");
@@ -573,7 +594,7 @@ public final class DesktopCoreTest {
         promptS.feedNotice("root@auraasl:~# ");
         check(!promptS.checkInstallStall(System.currentTimeMillis() + 30000), "已回到提示符不算卡住");
 
-        // 1.21：解包大包（末行 Unpacking code (…)）时静默很久也不算卡住，避免误报诱导用户 Ctrl+C 造成半装
+        // 1.21/1.22：解包大包（末行 Unpacking code (…)）时静默很久也不算卡住，避免误报诱导用户 Ctrl+C 造成半装
         check(TerminalSession.looksLikeUnpacking("Unpacking code (1.151.1-1797642995) ..."), "识别 Unpacking 行");
         check(TerminalSession.looksLikeUnpacking("Preparing to unpack .../code_arm64.deb ..."), "识别 Preparing to unpack 行");
         check(!TerminalSession.looksLikeUnpacking("Progress: [ 60%] [####        ]"), "进度条不算 Unpacking");
@@ -585,10 +606,10 @@ public final class DesktopCoreTest {
         unpackS.feedNotice("Unpacking code (1.151.1-1797642995) ...\r\n");
         long u0 = System.currentTimeMillis();
         check(!unpackS.checkInstallStall(u0 + 30000), "解包期间 30 秒静默不报警");
-        check(!unpackS.checkInstallStall(u0 + TerminalSession.UNPACK_QUIET_MS - 1000), "解包期间接近 3 分钟仍不报警");
-        check(unpackS.checkInstallStall(u0 + TerminalSession.UNPACK_QUIET_MS + 1000), "解包超过 3 分钟才报警");
+        check(!unpackS.checkInstallStall(u0 + TerminalSession.UNPACK_QUIET_MS - 1000), "解包期间接近 5 分钟仍不报警");
+        check(unpackS.checkInstallStall(u0 + TerminalSession.UNPACK_QUIET_MS + 1000), "解包超过 5 分钟才报警");
         String diagBlock = StallDiag.format("现场：x", TerminalSession.UNPACK_QUIET_MS / 1000);
-        check(diagBlock.contains("180 秒"), "提示里写实际秒数: " + diagBlock.substring(0, 60));
+        check(diagBlock.contains((TerminalSession.UNPACK_QUIET_MS / 1000) + " 秒"), "提示里写实际秒数: " + diagBlock.substring(0, 60));
 
         // 伪装成 arm64 手机的流程（预览机同样用它截图）
         DebPackage.overrideHostArchForPreview("arm64");

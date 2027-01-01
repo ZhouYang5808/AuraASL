@@ -57,8 +57,9 @@ final class TerminalSession {
      * 正在解包大文件（Terminal 末行是 "Unpacking code (…)"）时 dpkg 会几分钟没有新行输出，
      * 云端/手机闪存上 VS Code 这种 400MB 的包要一两分钟——这段静默不算卡住，否则 1.19/1.20
      * 会在正常解包时误报“卡住”，用户按提示 Ctrl+C 就把包截成半装（真机 nls.messages.json 缺失就是这么来的）。
+     * 1.22 起放宽到 5 分钟：手机 proot 上重解包 886MB（官方 1.151.1 Installed-Size）可能超过 3 分钟。
      */
-    static final long UNPACK_QUIET_MS = 180000;
+    static final long UNPACK_QUIET_MS = 300000;
     /**
      * 活会话里投递命令前先单独发一个 Ctrl+C（清残留输入 / 前台进程）。
      * 真机踩过的坑：Ctrl+C 和命令写在同一批字节里时，tty 收到 ^C 会冲刷输入队列，
