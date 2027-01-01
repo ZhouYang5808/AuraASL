@@ -2,11 +2,23 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.19**（包名 `com.AuraASL.desktop`，1.57 图形化 · 终端静默 20 秒自动抓核心现场打到屏幕上，卡住可自报现场，versionCode 20）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.20**（包名 `com.AuraASL.desktop`，1.59 图形化 · 修复自动安装命令被 Ctrl+C 冲掉一截，versionCode 21）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.38 (built Jan  1 2027 11:33:15)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.59 — 2027-01-01（图形化 · 修复自动安装命令被 Ctrl+C 冲掉一截：桌面 1.20）
+
+**背景：真机上点 `.deb` →「用终端安装」，终端第一行显示完整的 `apt install -y '/mnt/phone/Download/code_…_arm64.deb'`，紧接着却报 `bash: pt: command not found`（回显里有 `a`，bash 收到的却是 `pt install …`）；再点一次又正常。i.e. 自动投递的安装命令偶发丢了开头一截。**
+
+- **根因**：`TerminalSession.drainQueued()` 在活会话里投递命令时，把 `\u0003`（Ctrl+C，用来清掉终端里残留的输入 / 前台进程）和整条命令**拼在同一批字节里一次写进 PTY**。对照真机截图：被吃掉的部分正好是 `\u0003` 起、直到 `apt` 的 `a` 为止的前缀（含 `echo … debconf-set-selections; … dpkg --configure -a; … ` 与 `a`），剩下的 `pt install -y '…'` 被 bash 当命令执行 → `pt: command not found`。tty 收到 INTR 字符（^C）会触发 SIGINT 并冲刷输入队列，同一批紧跟的字节被内核 / shell 吞掉一截；竞态决定吞多少、吞不吞得到，所以第一次丢、第二次正常。
+- **修复**：活会话投递命令改为**两段写**——先**单独**写一个 `\u0003`，等 `INTR_SETTLE_MS = 260ms`（线程延时，不占 UI 线程）再把 `命令 + \r` 写进 PTY；期间会话被关闭 / 重开或又有新提交（`lineSeq` 递增）则旧延时任务作废，不会发出过期的命令。新开 / 重开的会话本来就不发 ^C（等提示符再敲），这条路径不变。
+- **验证**：`DesktopCoreTest` 更新 3 项断言——活会话第一次写入只有 `w0:\u0003`，隔 260ms 后才出现 `w0:echo hi\r`；连续两次 `submit` 只发最新那条（旧命令不再出现）；全套单测通过。
+- **版本与产物**：桌面升到 **1.20**（versionCode 21），release 变体，`dist/auraasl-desktop-1.20.apk` 1181914 字节，SHA-256 `30bff8af472f9b6c101e5919d72e581832333bd36e4a982ac966765afdbf7aa3`，同签名 `9a3c4075…07252c`。核心 1.38 / 终端 1.34 / 浏览器 1.1 未变。另附增量包 `AuraASL-桌面1.20-增量.zip`（桌面 APK + 安装说明 + 更新日志）。
+- **边界**：真机上无法直接调试 tty 冲刷时序，本修复按「^C 与命令分批 + 间隔」消除竞态；若仍偶发，仍可用「等 20 秒自动现场」或手动把命令前多打一个空格兜底。
 
 ---
 

@@ -305,11 +305,24 @@ public final class DesktopCoreTest {
                 "新会话命令不带 Ctrl+C: " + log2.get(0));
         check(log2.get(1).equals("w0:l"), "提前敲的键按序补发: " + log2.get(1));
 
-        // 活会话：立刻执行，前面先 Ctrl+C 清残留
+        // 活会话：先单独发 Ctrl+C 清残留，命令隔一小会儿再发（不能和 ^C 挤在同一批字节里，
+        // 否则 tty 收到 ^C 冲刷输入队列会把命令吃掉一截——真机自动安装命令变 "pt install …"）
         log2.clear();
         s2.submit("echo hi");
-        check(log2.size() == 1 && log2.get(0).equals("w0:\u0003echo hi\r"),
-                "活会话立刻发且先 Ctrl+C: " + log2);
+        check(log2.size() == 1 && log2.get(0).equals("w0:\u0003"),
+                "活会话先单独 Ctrl+C，命令延后: " + log2);
+        try { Thread.sleep(TerminalSession.INTR_SETTLE_MS + 250); } catch (InterruptedException ignored) {}
+        check(log2.size() == 2 && log2.get(1).equals("w0:echo hi\r"),
+                "隔开后补发命令: " + log2);
+        // 延时期间又有新提交：旧的延后命令作废，只发最新的
+        log2.clear();
+        s2.submit("first");
+        s2.submit("second");
+        try { Thread.sleep(TerminalSession.INTR_SETTLE_MS + 250); } catch (InterruptedException ignored) {}
+        StringBuilder joined = new StringBuilder();
+        for (String x : log2) joined.append('[').append(x).append(']');
+        check(!joined.toString().contains("first\r"), "被新提交取代的旧命令不再发: " + joined);
+        check(joined.toString().contains("[w0:second\r]"), "只发最新命令: " + joined);
 
         // 会话结束（exit / 出错）：重开新会话，等新提示符再送命令
         log2.clear();

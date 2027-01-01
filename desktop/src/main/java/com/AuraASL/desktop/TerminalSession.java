@@ -48,9 +48,18 @@ final class TerminalSession {
     private boolean queuedInterrupt;
     /** 队列命令因会话中途结束而自动重开会话的重试次数 */
     private int queuedRetries;
+    /** 延时发送命令的代次：每次新提交 / 关闭 / 重开都 +1，旧的延时任务自动作废 */
+    private int lineSeq;
 
     /** 卡住自动诊断：安装命令提交后开始盯，静默够久又没回到提示符就抓一次核心现场 */
     static final long STALL_QUIET_MS = 20000;
+    /**
+     * 活会话里投递命令前先单独发一个 Ctrl+C（清残留输入 / 前台进程）。
+     * 真机踩过的坑：Ctrl+C 和命令写在同一批字节里时，tty 收到 ^C 会冲刷输入队列，
+     * 紧跟的字节被吃掉一截（桌面自动安装命令被截成 "pt install …" 报 command not found，
+     * 第二次碰巧又正常）。^C 与命令之间必须隔开、给内核和 shell 一点时间消化。
+     */
+    static final long INTR_SETTLE_MS = 260;
     private volatile long lastOutputAt = System.currentTimeMillis();
     private volatile boolean stallWatch;
     private volatile boolean stallFired;
@@ -138,6 +147,7 @@ final class TerminalSession {
         if (line == null || line.isEmpty()) return;
         synchronized (this) {
             if (closed) return;
+            lineSeq++;
             // 每次投递命令都重新开始盯卡住（.deb 安装这类可能被 debconf 提问顶住）
             stallWatch = true;
             stallFired = false;
@@ -226,9 +236,20 @@ final class TerminalSession {
             boolean intr = queuedInterrupt;
             queuedInterrupt = false;
             queuedRetries = 0;
-            try {
-                b.write(((intr ? "\u0003" : "") + line + "\r").getBytes(StandardCharsets.UTF_8));
-            } catch (Throwable ignored) {
+            if (intr) {
+                // 先单独写 Ctrl+C，命令隔 INTR_SETTLE_MS 再写：同一批字节里 ^C 会把后面的命令冲掉一截
+                final int myGen = generation;
+                final int mySeq = lineSeq;
+                try {
+                    b.write("\u0003".getBytes(StandardCharsets.UTF_8));
+                } catch (Throwable ignored) {
+                }
+                scheduleLine(line, myGen, mySeq, INTR_SETTLE_MS);
+            } else {
+                try {
+                    b.write((line + "\r").getBytes(StandardCharsets.UTF_8));
+                } catch (Throwable ignored) {
+                }
             }
         }
         byte[] early = pending.toByteArray();
@@ -239,6 +260,30 @@ final class TerminalSession {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    /** 隔一段时间再把命令写进 PTY；期间会话关闭 / 重开 / 有新提交就作废 */
+    private void scheduleLine(final String line, final int myGen, final int mySeq, final long delayMs) {
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(delayMs);
+            } catch (InterruptedException e) {
+                return;
+            }
+            TerminalBackend b;
+            synchronized (TerminalSession.this) {
+                if (closed || myGen != generation || mySeq != lineSeq) return;
+                b = backend;
+                if (b == null || !inputReady) return;
+            }
+            try {
+                b.write((line + "\r").getBytes(StandardCharsets.UTF_8));
+                lastOutputAt = System.currentTimeMillis();
+            } catch (Throwable ignored) {
+            }
+        }, "desk-term-line");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** 排队后有输出就立刻发；长时间一点输出都没有（极慢设备）再兜底强发 */
