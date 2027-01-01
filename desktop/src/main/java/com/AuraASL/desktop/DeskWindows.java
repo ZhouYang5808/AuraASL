@@ -57,6 +57,8 @@ final class DeskWindows {
         void redraw();
         /** 复制选中的终端文本到系统剪贴板（并给用户提示） */
         void copyText(String text);
+        /** 读取手机系统剪贴板里的文本（Ctrl+V 粘贴用；没有文本返回空串） */
+        String readClipboard();
         /** 轻提示（剪贴板为空、复制失败等） */
         void hint(String text);
         /** 切回界面线程执行（核心文件回调在后台线程） */
@@ -879,17 +881,55 @@ final class DeskWindows {
         }
     }
 
-    /** Ctrl+字母：终端里发对应的控制字节（Ctrl+C=0x03、Ctrl+L=0x0C…）；外部窗口发 "Ctrl+X" */
+    /** Ctrl+字母：终端里发对应的控制字节（Ctrl+C=0x03、Ctrl+L=0x0C…）；外部窗口发 "Ctrl+X"；Ctrl+V 粘贴剪贴板 */
     void controlChar(char c) {
         Win w = inputTarget();
         if (w != null && w.app == APP_CLIENT) {
             sendClientKey(w, "Ctrl+" + Character.toUpperCase(c));
             return;
         }
-        if (!isTerminal(w)) return;
         int up = Character.toUpperCase(c);
+        if (up == 'V') {
+            pasteClipboard();
+            return;
+        }
+        if (!isTerminal(w)) return;
         if (up >= '@' && up <= '_') {
             termWrite(w, new byte[]{(byte) (up & 0x1F)});
+        }
+    }
+
+    /** Ctrl+V：把手机剪贴板文本粘贴到当前窗口（终端写入 PTY，编辑器插入光标处） */
+    void pasteClipboard() {
+        Win w = inputTarget();
+        if (w == null) {
+            host.hint("先打开终端或编辑器再粘贴");
+            return;
+        }
+        String text = host.readClipboard();
+        if (ClipboardText.isEmpty(text)) {
+            host.hint("剪贴板为空");
+            return;
+        }
+        pasteText(w, text);
+    }
+
+    /** 粘贴一段文本：终端里换行按回车逐行送出（\r\n 归一为 \r），编辑器里归一为 \n 后插入光标处 */
+    void pasteText(Win w, String text) {
+        if (w == null || text == null || text.isEmpty()) return;
+        if (w.app == APP_EDITOR) {
+            String norm = ClipboardText.forEditor(text);
+            w.buf.insert(norm);
+            w.followCaret = true;
+            host.hint("已粘贴 " + norm.length() + " 个字符");
+            host.redraw();
+        } else if (isTerminal(w)) {
+            String norm = ClipboardText.forTerminal(text);
+            termWrite(w, norm);
+            host.hint("已粘贴 " + norm.length() + " 个字符");
+            host.redraw();
+        } else {
+            host.hint("当前窗口不支持粘贴");
         }
     }
 
@@ -1922,7 +1962,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.15 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.17 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

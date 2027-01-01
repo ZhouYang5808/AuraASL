@@ -205,6 +205,21 @@ public final class DesktopView extends View {
                 }
                 showHint("已复制 " + text.length() + " 个字符");
             }
+            @Override public String readClipboard() {
+                try {
+                    ClipboardManager cm = (ClipboardManager) DesktopView.this.getContext()
+                            .getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null && cm.hasPrimaryClip()) {
+                        ClipData cd = cm.getPrimaryClip();
+                        if (cd != null && cd.getItemCount() > 0) {
+                            CharSequence cs = cd.getItemAt(0).coerceToText(DesktopView.this.getContext());
+                            if (cs != null) return cs.toString();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                return "";
+            }
             @Override public void hint(String text) { showHint(text); }
             @Override public void runOnUi(Runnable r) {
                 if (r == null) return;

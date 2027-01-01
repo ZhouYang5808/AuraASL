@@ -83,6 +83,18 @@ public final class PreviewMain {
         v.onTouchEvent(MotionEvent.obtainMulti(MotionEvent.ACTION_UP, 0, new int[]{0}, new float[]{x1}, new float[]{yEnd}));
     }
 
+    /** 分体键盘：点 Ctrl 锁存，再点 V = Ctrl+V（粘贴手机剪贴板） */
+    static void tapCtrlV(DesktopView v, KeyboardLayout kl) {
+        KeyboardLayout.Key ctrl = null, vk = null;
+        for (KeyboardLayout.Key k : kl.keys) {
+            if (k.action == KeyboardLayout.ACT_CTRL) ctrl = k;
+            if (k.action == KeyboardLayout.ACT_CHAR && k.ch == 'v') vk = k;
+        }
+        if (ctrl == null || vk == null) throw new IllegalStateException("键盘缺少 Ctrl 或 V");
+        tap(v, ctrl.x + ctrl.w / 2f, ctrl.y + ctrl.h / 2f);
+        tap(v, vk.x + vk.w / 2f, vk.y + vk.h / 2f);
+    }
+
     static KeyboardLayout.Key keyFor(KeyboardLayout kl, char ch) {
         for (KeyboardLayout.Key k : kl.keys) {
             if (k.action == KeyboardLayout.ACT_CHAR && k.ch == ch) return k;
@@ -183,7 +195,7 @@ public final class PreviewMain {
 
         // 概览里点文本编辑器
         float cellW = Math.min(112f * d, (W - 64f * d) / 6f);
-        float startX = (W - 5 * cellW) / 2f;
+        float startX = (W - 6 * cellW) / 2f;   // 概览 6 个应用居中（旧版按 5 个居中会点偏到设置）
         float cy = H * 0.45f;
         tap(v, startX + 2 * cellW + cellW / 2f, cy);
         render(v, W, H, new File(dir, "09-editor.png"));
@@ -454,6 +466,31 @@ public final class PreviewMain {
         // 再单指向上滑 → 回到最新输出（底部）
         drag(v12, W / 2f, 890f, W / 2f, 300f);
         render(v12, W, H, new File(dir, "42-terminal-swipe-back-bottom.png"));
+
+        // ---------- 1.17 手机剪贴板 Ctrl+V 粘贴（终端 / 编辑器） ----------
+        setupGeometry(3f, 2400, 1080);
+        Context ctx13 = new Context(rawD);
+        DesktopView v13 = new DesktopView(ctx13, FakeTerminalBackend.factory(), FakeFileService.factory());
+        v13.shimResize(W, H);
+        tap(v13, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
+        tap(v13, btnCx, btnCy);                                      // 分体键盘
+        kl.compute(W, H, topBarH, d);
+        ctx13.shimClipboard().shimSetText("echo 粘贴自手机剪贴板 OK");
+        tapCtrlV(v13, kl);
+        render(v13, W, H, new File(dir, "43-terminal-paste.png"));
+
+        // 编辑器窗口：Ctrl+V 插入剪贴板文本（含换行）
+        DesktopView v14 = new DesktopView(new Context(rawD), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v14.shimResize(W, H);
+        tap(v14, 150f, topBarH / 2f);                                 // 活动（概览）
+        tap(v14, startX + 2 * cellW + cellW / 2f, cy);               // 概览里点文本编辑器
+        tap(v14, btnCx, btnCy);                                      // 分体键盘
+        kl.compute(W, H, topBarH, d);
+        ((android.content.ClipboardManager) v14.getContext()
+                .getSystemService(android.content.Context.CLIPBOARD_SERVICE))
+                .shimSetText("第一行 from clipboard\n第二行 Ctrl+V");
+        tapCtrlV(v14, kl);
+        render(v14, W, H, new File(dir, "44-editor-paste.png"));
 
         System.out.println("preview done");
     }

@@ -29,8 +29,10 @@ public final class FakeTerminalBackend implements TerminalBackend {
     @Override
     public void write(byte[] data) {
         if (closed || data == null) return;
-        for (byte b : data) {
-            int c = b & 0xFF;
+        // 按 UTF-8 解码（粘贴 / 中文输入会一次送整段多字节字符）
+        String s = new String(data, StandardCharsets.UTF_8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
             if (c == '\r' || c == '\n') {
                 emit("\r\n");
                 String cmd = input.toString().trim();
@@ -48,12 +50,12 @@ public final class FakeTerminalBackend implements TerminalBackend {
             } else if (c == 0x0C) {
                 emit("\u001b[2J\u001b[H");
                 prompt();
-            } else if (c == 0x09) {
+            } else if (c == '\t') {
                 input.append("  ");
                 emit("  ");
-            } else if (c >= 0x20 && c < 0x7F) {
-                input.append((char) c);
-                emit(String.valueOf((char) c));
+            } else if (c >= 0x20 && c != 0x7F) {
+                input.append(c);
+                emit(String.valueOf(c));
             }
         }
     }

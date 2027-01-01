@@ -2,13 +2,26 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.16**（包名 `com.AuraASL.desktop`，1.54 图形化 · 终端支持单指上下滑动查看历史输出，versionCode 17）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.17**（包名 `com.AuraASL.desktop`，1.55 图形化 · 终端 / 编辑器支持 Ctrl+V 粘贴手机剪贴板，versionCode 18）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.37 (built Dec 31 2026 19:07:12)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.55 — 2027-01-01（图形化 · 终端 / 编辑器支持 Ctrl+V 粘贴手机剪贴板：桌面 1.17）
+
+**需求（来自真机反馈）：桌面之前只能把终端选区复制出去，没法把手机剪贴板的内容粘进来；希望在桌面里按 Ctrl+V 粘贴。**
+
+- **Ctrl+V 粘贴手机剪贴板**：用分体键盘点一下 `Ctrl`（高亮锁存）再点 `V`，读取手机系统剪贴板里的文本并粘到当前窗口：
+  - **终端**：文本写入 PTY，命令行回显（单行命令粘贴后按回车执行；带换行的文本按行归一为回车逐行送出 `\r`）；会话已结束时沿用 `termWrite` 自动重开新会话再补发；中文 / UTF-8 原样写入。
+  - **文本编辑器**：插入到光标处，换行统一为 `\n`，光标跟随、自动滚动。
+  - 其他窗口（文件 / 设置 / 关于）提示「当前窗口不支持粘贴」；没开任何文本窗口提示「先打开终端或编辑器再粘贴」；剪贴板没有文本提示「剪贴板为空」；外部客户窗口仍按原样转发 `Ctrl+V` 键事件；粘贴成功顶部提示「已粘贴 N 个字符」。
+- **实现**：`DeskWindows.Host` 新增 `readClipboard()`（`DesktopView` 用 Android `ClipboardManager.hasPrimaryClip()` / `getPrimaryClip()` 取主剪贴板并 `coerceToText`，异常安全返回空串）；`DeskWindows.controlChar` 对 `V` 单独走 `pasteClipboard()` / `pasteText(Win, text)`；换行归一抽成纯类 `ClipboardText`（`forEditor` / `forTerminal` / `isEmpty`）供宿主单测。
+- **验证**：`DesktopCoreTest` 新增 8 项 `ClipboardText` 断言全部通过（CRLF/CR/LF 归一、单行中文不变、null 视为空、空判断）；预览机新增 2 张截图（43 终端 Ctrl+V 回显 `echo 粘贴自手机剪贴板 OK` 并提示「已粘贴 16 个字符」；44 编辑器 Ctrl+V 插入两行文本并提示「已粘贴 29 个字符」），共 44 张正常；顺手修正预览机概览坐标（旧按 5 个应用居中会点到设置，现按 6 个居中，09/44 才能打开真正的编辑器）并让假终端桩按 UTF-8 回显中文；`:desktop:assembleRelease` 通过，产物 versionCode 18 / 1.17 / debuggable=0 / 同签名 `9a3c4075…07252c`。
+- **版本与产物**：桌面升到 **1.17**（versionCode 18），`dist/auraasl-desktop-1.17.apk` 1179450 字节，SHA-256 `dca7db85df9895ba007a4360c3cd42937a5207e70cfb434431108dfb420df30f`，可直接覆盖 1.16；核心 1.37、终端 1.34、独立浏览器 1.1 未变。
+- **使用提示**：打开终端或文本编辑器 → 点右上角「键盘」→ 点一下 `Ctrl`（橙色高亮）→ 再点 `V`，就会粘贴手机剪贴板里的内容；终端里剪贴板带换行的文本会逐行执行，只想暂存可以先在编辑器里粘贴。Android 10+ 首次读取剪贴板若系统弹出「已访问剪贴板」提示属正常。
 
 ## 1.54 — 2027-01-01（图形化 · 终端支持单指上下滑动查看历史输出：桌面 1.16）
 

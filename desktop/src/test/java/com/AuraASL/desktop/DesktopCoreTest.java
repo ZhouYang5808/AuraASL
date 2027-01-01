@@ -486,6 +486,15 @@ public final class DesktopCoreTest {
         check("1.2 GB".equals(DebPackage.formatSize((long) (1.2 * 1024 * 1024 * 1024))), "体积 1.2 GB");
         check("512 B".equals(DebPackage.formatSize(512)), "体积 512 B");
         check("1.5 KB".equals(DebPackage.formatSize(1536)), "体积 1.5 KB");
+        // Ctrl+V 剪贴板文本换行归一
+        check("a\nb".equals(ClipboardText.forEditor("a\r\nb")), "编辑器 CRLF→LF");
+        check("a\nb".equals(ClipboardText.forEditor("a\rb")), "编辑器 CR→LF");
+        check("a\rb".equals(ClipboardText.forTerminal("a\r\nb")), "终端 CRLF→CR");
+        check("a\rb".equals(ClipboardText.forTerminal("a\nb")), "终端 LF→CR");
+        check("echo 粘贴".equals(ClipboardText.forTerminal("echo 粘贴")), "单行中文不变");
+        check("".equals(ClipboardText.forEditor(null)) && "".equals(ClipboardText.forTerminal(null)), "null 视为空");
+        check(ClipboardText.isEmpty(null) && ClipboardText.isEmpty("") && !ClipboardText.isEmpty(" "), "空判断");
+
         // 伪装成 arm64 手机的流程（预览机同样用它截图）
         DebPackage.overrideHostArchForPreview("arm64");
         check("arm64".equals(DebPackage.hostArch()), "覆盖宿主架构 arm64");
