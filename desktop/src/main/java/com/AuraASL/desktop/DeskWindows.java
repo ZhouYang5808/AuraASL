@@ -540,6 +540,11 @@ final class DeskWindows {
     /** 双指上下滑：dyPx > 0 表示手指向下滑（往前翻，看更早的内容） */
     boolean scroll(float dyPx) {
         Win w = wins.isEmpty() ? null : wins.get(wins.size() - 1);
+        return scroll(w, dyPx);
+    }
+
+    /** 指定窗口的滚动（dyPx > 0：手指向下滑，往前翻看更早的内容） */
+    boolean scroll(Win w, float dyPx) {
         if (w == null) return false;
         if (w.app == APP_TERMINAL) {
             // 终端：把像素位移换算成整行，滚动模拟器的回滚缓冲
@@ -760,7 +765,7 @@ final class DeskWindows {
         return focusedText();
     }
 
-    private boolean isTerminal(Win w) {
+    boolean isTerminal(Win w) {
         return w != null && w.app == APP_TERMINAL && w.term != null;
     }
 

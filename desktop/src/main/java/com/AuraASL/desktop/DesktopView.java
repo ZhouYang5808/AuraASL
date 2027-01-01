@@ -95,6 +95,9 @@ public final class DesktopView extends View {
     // 终端文本选择：长按选中词后单指拖动扩展选区
     private boolean termSelectDrag;
 
+    // 终端内容区单指上下滑：滚动查看历史输出
+    private boolean termScrollDrag;
+
     private final Runnable longPressTask = new Runnable() {
         @Override public void run() {
             if (activePtr == -1 || moved || iconDragging || termSelectDrag) return;
@@ -625,6 +628,7 @@ public final class DesktopView extends View {
                     iconDragging = false;
                     iconDragIdx = -1;
                     termSelectDrag = false;
+                    termScrollDrag = false;
                     beginGesture(x, y);
                     if (gType == G_DESK_ICON
                             || (gType == G_WIN_CONTENT && wins.canSelect(gWin))) {
@@ -668,6 +672,14 @@ public final class DesktopView extends View {
                             lastY = y;
                             continue;
                         }
+                        if (termScrollDrag) {
+                            // 终端单指上下滑：逐帧把纵向位移换算成整行，翻看历史输出
+                            wins.scroll(gWin, y - lastY);
+                            lastX = x;
+                            lastY = y;
+                            invalidate();
+                            continue;
+                        }
                         float dx = x - lastX, dy = y - lastY;
                         if (iconDragging && iconDragIdx >= 0) {
                             // 长按后图标跟手移动（限制在 Dock 右侧的桌面区域内）
@@ -681,14 +693,30 @@ public final class DesktopView extends View {
                             if (total > 9f * d) {
                                 moved = true;
                                 removeCallbacks(longPressTask);
+                                // 终端内容区：单指竖向滑动 → 滚历史（横向滑动不算，避免误触）
+                                if (gType == G_WIN_CONTENT && wins.isTerminal(gWin)
+                                        && Math.abs(y - downY) > Math.abs(x - downX)) {
+                                    termScrollDrag = true;
+                                }
                             }
                         }
                         if (moved) {
+                            if (termScrollDrag) {
+                                // 从越过阈值这一帧开始跟手滚动（不跳行）
+                                wins.scroll(gWin, y - lastY);
+                                lastX = x;
+                                lastY = y;
+                                invalidate();
+                                continue;
+                            }
                             // 外部像素/文本窗口：按住拖动 = 指针移动，不拖窗口
                             if (gType == G_WIN_CONTENT && wins.isClient(gWin)) {
                                 wins.clientPointer(gWin, 1, x, y);
                             }
                             continueGesture(dx, dy);
+                            lastX = x;
+                            lastY = y;
+                            continue;
                         }
                         lastX = x;
                         lastY = y;
@@ -725,6 +753,7 @@ public final class DesktopView extends View {
                 }
                 if (id == activePtr) {
                     removeCallbacks(longPressTask);
+                    termScrollDrag = false;
                     if (termSelectDrag) {
                         termSelectDrag = false;
                         wins.endTermSelection(gWin);
@@ -769,6 +798,7 @@ public final class DesktopView extends View {
                 iconDragging = false;
                 iconDragIdx = -1;
                 termSelectDrag = false;
+                termScrollDrag = false;
                 wins.endTermSelection(gWin);
                 gType = G_NONE;
                 gWin = null;
@@ -782,6 +812,7 @@ public final class DesktopView extends View {
     private void enterScrollMode(int secondId, float secondY) {
         removeCallbacks(longPressTask);
         termSelectDrag = false;
+        termScrollDrag = false;
         wins.endTermSelection(gWin);
         if (iconDragging) {
             saveIconPositions();

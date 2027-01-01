@@ -2,13 +2,26 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.15**（包名 `com.AuraASL.desktop`，1.51 图形化 · 修复 .deb 安装命令没执行（终端会话自动重连 + 等提示符再输入），versionCode 16）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.16**（包名 `com.AuraASL.desktop`，1.54 图形化 · 终端支持单指上下滑动查看历史输出，versionCode 17）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
 - 核心构建串：`AuraASL/1.37 (built Dec 31 2026 19:07:12)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
 
 ---
+
+## 1.54 — 2027-01-01（图形化 · 终端支持单指上下滑动查看历史输出：桌面 1.16）
+
+**需求（来自真机反馈）：终端之前的滚动只能用双指上下滑（双指滚轮），单指在终端内容区滑动没反应，在手机上想回看上一行 / 更早的输出很不方便。**
+
+- **单指滑动滚终端**：手指在终端内容区**向下滑** = 看更早的输出（上一行 / 上一屏），**向上滑** = 回到更新的输出，滑到顶部 / 底部自动停住。滚轮不再需要第二根手指。
+- **手势判定**：按下后移动超过 9dp 且**纵向位移大于横向**才进入滚动（横向滑动不会误触发）；进入后逐帧把纵向位移交给 `DeskWindows.scroll(Win, dyPx)`，和双指滚轮共用同一套「按行高换算整行 + 回滚缓冲钳制」逻辑，跟手、整行对齐，滚到历史顶部 / 底部自动停，不会跳行；滚动期间不触发点击，光标在 `scrollOffset != 0` 时隐藏，滚回底部恢复。
+- **不冲突**：长按 0.42 秒选词后再拖动仍是扩展选区（选区优先）；松手后轻点行为不变；终端窗口标题栏拖动 / 其他应用（编辑器、文件网格）的单指手势保持不变（它们仍用双指滚轮）。
+- **实现**：`DesktopView` 新增 `termScrollDrag` 状态（`ACTION_DOWN` / `ACTION_CANCEL` / 双指进入滚轮 / 抬起时清理；`ACTION_MOVE` 里优先走终端滚动分支）；`DeskWindows` 把 `scroll(float)` 拆出 `scroll(Win, float)` 重载（双指仍滚最上层窗口，单指滚按下的那个终端窗口），`isTerminal(Win)` 改为包内可见。顺带修正拖动窗口标题栏时 `lastX/lastY` 在移动分支未更新、位移逐帧累积的旧问题。
+- **排查附记（同批真机日志，非本版代码改动）**：VS Code 启动报 `Error reading NLS messages file /usr/share/code/resources/app/out/nls.messages.json: ENOENT` 并随后 `!!! NLS MISSING: 4977 !!!`——确认是**该文件在真机上确实不存在**（deb 包内有这个 1949705 字节的文件，postinst 也不删除它，应是此前某次 dpkg 失败 / 安装不完整留下的半装状态），不是核心翻译层问题；重装 code 包即可（`apt install --reinstall -y /mnt/phone/Download/code_…_arm64.deb`，空间不足先看 `df -h /`）。
+- **验证**：预览机新增 3 张截图（40 终端底部 → 41 单指下滑后上翻约 6 行，显示 [8]–[21] → 42 单指上滑回到底部，与 40 逐字节一致），共 42 张；`:desktop:assembleRelease` 通过，产物 versionCode 17 / 1.16 / debuggable=0 / 同签名 `9a3c4075…07252c`。
+- **版本与产物**：桌面升到 **1.16**（versionCode 17），`dist/auraasl-desktop-1.16.apk` 1178962 字节，SHA-256 `0605303c7bfab9b04279a9b2d62c0b2c626074d51a5090a00fae077197b23333`，可直接覆盖 1.15；核心 1.37、终端 1.34、独立浏览器 1.1 未变。
+- **使用提示**：装好 1.16 后打开终端，单指在终端窗口里上下滑即可翻看历史输出（下滑看更早，上滑回最新）；长按选词拖动仍是扩展选区。之前的 NLS 报错请先在终端确认 `ls -l /usr/share/code/resources/app/out/nls.messages.json`，若确实不存在，重装 code 包后再 `code --no-sandbox --user-data-dir=/root/.vscode`。
 
 ## 1.53 — 2026-12-31（核心 1.37：修复 `/proc/self/exe` 指向 ld.so，Electron / VS Code 启动报 `Invalid file descriptor to ICU data received`）
 

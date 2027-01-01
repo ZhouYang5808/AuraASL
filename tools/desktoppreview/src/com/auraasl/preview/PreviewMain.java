@@ -439,6 +439,22 @@ public final class PreviewMain {
         render(v11, W, H, new File(dir, "39-deb-open-foreign.png"));
         com.AuraASL.desktop.DebPackage.overrideHostArchForPreview(null);
 
+        // ---------- 1.16 终端单指上下滑：查看更早的输出（不必再用双指） ----------
+        setupGeometry(3f, 2400, 1080);
+        DesktopView v12 = new DesktopView(new Context(rawD), FakeTerminalBackend.factory(), FakeFileService.factory());
+        v12.shimResize(W, H);
+        tap(v12, dockCx, dockTop + 6f * d + 1f * pitch + pitch / 2f); // 打开终端
+        tap(v12, btnCx, btnCy);
+        type(v12, kl, "help\n");
+        tap(v12, btnCx, btnCy);                                       // 收起键盘
+        render(v12, W, H, new File(dir, "40-terminal-bottom.png"));
+        // 单指在终端内容区向下滑 → 往前翻看历史输出（上一行）
+        drag(v12, W / 2f, 620f, W / 2f, 890f);
+        render(v12, W, H, new File(dir, "41-terminal-swipe-up-history.png"));
+        // 再单指向上滑 → 回到最新输出（底部）
+        drag(v12, W / 2f, 890f, W / 2f, 300f);
+        render(v12, W, H, new File(dir, "42-terminal-swipe-back-bottom.png"));
+
         System.out.println("preview done");
     }
 
