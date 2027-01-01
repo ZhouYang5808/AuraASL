@@ -4,7 +4,7 @@
 
 不需要 root、不需要解锁 Bootloader、不需要虚拟化。AuraASL 用 `ptrace` + `seccomp` 在用户态为 Linux 程序重建一套文件系统与权限视图：直接运行 Ubuntu 的 ELF 二进制，`apt` / `dpkg` 正常工作，并通过真实 PTY 提供终端。
 
-当前版本 **核心 1.37 / 终端 1.34 · 桌面 1.19 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
+当前版本 **核心 1.38 / 终端 1.34 · 桌面 1.19 · 浏览器 1.1**，支持 Android 8.0+（API 26+），已在 Android 14 上验证。
 
 ## 特性
 
@@ -15,27 +15,27 @@
 - **系统文件管理器挂载**：系统「文件」App 的侧栏出现「AuraASL Linux 根目录」，可像本地文件夹一样浏览、复制、重命名、删除
 - **旧环境迁移**：已安装旧版 WSL1（`com.wsl1.core`）时，可把旧 rootfs 迁移到新包名；支持保留 `.bashrc`、补回 npm 等缺失文件
 - **DNS 自动配置**：每次会话启动时从 Android 当前网络读取 DNS 写入 `/etc/resolv.conf`
-- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）；1.8 起内嵌浏览器**默认按电脑网页加载**——WebView 改用桌面 Linux Chrome 的 User-Agent（保留内核 Chrome 版本）并配合宽视口 / 整页缩放，不再被站点识别成手机而返回手机版网页；1.9 起**桌面全局界面缩放为 0.80**——顶栏、Dock、桌面图标、窗口标题栏与正文、图标、分体键盘、内嵌浏览器顶栏全部按 80% 基准重算，整体小一档；1.10 起**可以运行需要图形桌面的 Linux 应用（VS Code 等）**——rootfs 里 `aura-gui code .` 拉起 Xvfb + x11vnc + 应用，核心自带静态桥 `aura-x11` 把画面按 `PIXELRECT` 局部推给桌面像素窗口并回传触控 / 键盘输入；1.11 起修复**内嵌浏览器本地代理超时 / `ERR_SOCKET_NOT_CONNECTED`**——CONNECT 隧道不再丢已读缓冲、域名多地址 IPv4 优先重试、等代理就绪后再创建 WebView 并加直连兜底；1.12 起**内嵌浏览器支持下载**——http / https（含重定向）与 `data:` 链接真正保存文件到手机共享文件夹「内部存储/AuraASL/Download」（Linux 里即 `/mnt/phone/Download`），首次下载申请存储权限；1.13 起**文件管理器里点 `.deb` 有「打开方式」**——可选用终端 `apt install -y` 安装或文本编辑器打开；1.14 起「打开方式」改为**桌面自绘弹窗**（修复部分 ROM 上系统 `AlertDialog` 只显示取消、选项不渲染的问题）并加**安装包架构检测**——辨认 `_amd64` / `_arm64` / `_all`，amd64 包在 arm64 手机上提示不兼容并给 VS Code 提供「用浏览器下载 arm64 版」直达链接；1.15 起修复「用终端安装」只回显 `^Capt install …` 后会话就结束、apt 没执行的问题——终端会话已结束时自动重开，并等 shell 提示符出来后才敲安装命令（输入先排队，不再打断还在启动的 init/bash），会话结束后敲任意键也会自动重连；核心 1.36 修复**指向 `/mnt/phone` / `/sdcard` 的符号链接解析**——这类目标在 rootfs 之外不能写相对路径（apt 2.7 用 `dpkg --recursive` 把本地 deb 软链进 `/tmp/apt-dpkg-install-XXXXXX/` 后 dpkg stat 报 ENOENT），改为写翻译后的宿主真实绝对路径，本地 `.deb` 安装最后一步不再失败；核心 1.37 修复 **`/proc/self/exe` 指向 ld.so**——动态 ELF 实际由 ld.so 启动，导致 Electron / Chromium 用 `dirname(/proc/self/exe)` 找不到 `icudtl.dat` 报 `Invalid file descriptor to ICU data received` 崩溃，现在 `readlink(/proc/self/exe)` 返回逻辑程序路径（如 `/usr/share/code/code`），VS Code 可以启动；1.16 起**终端支持单指上下滑动查看历史输出**（手指下滑看更早、上滑回最新，不必再用双指）；1.17 起**支持 Ctrl+V 粘贴手机剪贴板**（分体键盘 Ctrl 锁存 + V，终端写入 PTY、编辑器插入光标处）；1.18 起**`.deb` 安装全程无人值守**（预置 VS Code 不加微软源 + 非交互 + 先续完半装，不再卡在 debconf 的 yes/no 提问）；1.19 起**终端卡住自动抓核心现场**（投递命令后静默 20 秒且没回到提示符，就把各访客进程的 state/wchan/syscall 与 PTY 模式直接打在终端屏幕上，截图即现场）
+- **图形桌面（1.34 起）**：独立 APK「AuraASL 桌面」（`com.AuraASL.desktop`）——横屏仿 Ubuntu 24.04 GNOME：顶栏 / 左侧 Dock / 桌面图标 / 可拖动窗口；右上角「键盘」按钮一键从左右两侧滑出**半透明分体键盘**，再按一下收起回到触控桌面；内置终端 1.1 起**直连 AuraASL 核心 PTY**，跑真实的 Ubuntu bash / apt / vim；1.2 起支持**长按选词、拖动扩展选区、复制到系统剪贴板**；1.3 起**文件应用直连核心 rootfs**，浏览真实家目录 / 子目录 / 手机共享文件夹，打开并保存文本文件；1.4 起**核心开放显示服务**——rootfs 里的客户程序（及同签名 Android 应用）可创建外部窗口、推文本网格或 RGBA 像素帧，桌面本地渲染并回传触控 / 键盘输入；1.5 起**分体键盘补全为 64 键**（数字 / 符号 / Alt / Home / End / PgUp / PgDn）且键帽缩小；1.6 起 **Dock 新增「浏览器」图标**（概览网格同步为 6 个应用）；1.7 起**浏览器改为在桌面内打开独立窗口**——Chrome 风格标签栏 / 工具栏 / 地址栏 / 菜单，多标签、可拖动、最大化 / 最小化 / 关闭，复用浏览器内核（本地代理改写 + 扩展兼容层）后桌面 APK 自带，不再跳转独立 APK（独立浏览器仅保留作安卓测试 UI）；1.8 起内嵌浏览器**默认按电脑网页加载**——WebView 改用桌面 Linux Chrome 的 User-Agent（保留内核 Chrome 版本）并配合宽视口 / 整页缩放，不再被站点识别成手机而返回手机版网页；1.9 起**桌面全局界面缩放为 0.80**——顶栏、Dock、桌面图标、窗口标题栏与正文、图标、分体键盘、内嵌浏览器顶栏全部按 80% 基准重算，整体小一档；1.10 起**可以运行需要图形桌面的 Linux 应用（VS Code 等）**——rootfs 里 `aura-gui code .` 拉起 Xvfb + x11vnc + 应用，核心自带静态桥 `aura-x11` 把画面按 `PIXELRECT` 局部推给桌面像素窗口并回传触控 / 键盘输入；1.11 起修复**内嵌浏览器本地代理超时 / `ERR_SOCKET_NOT_CONNECTED`**——CONNECT 隧道不再丢已读缓冲、域名多地址 IPv4 优先重试、等代理就绪后再创建 WebView 并加直连兜底；1.12 起**内嵌浏览器支持下载**——http / https（含重定向）与 `data:` 链接真正保存文件到手机共享文件夹「内部存储/AuraASL/Download」（Linux 里即 `/mnt/phone/Download`），首次下载申请存储权限；1.13 起**文件管理器里点 `.deb` 有「打开方式」**——可选用终端 `apt install -y` 安装或文本编辑器打开；1.14 起「打开方式」改为**桌面自绘弹窗**（修复部分 ROM 上系统 `AlertDialog` 只显示取消、选项不渲染的问题）并加**安装包架构检测**——辨认 `_amd64` / `_arm64` / `_all`，amd64 包在 arm64 手机上提示不兼容并给 VS Code 提供「用浏览器下载 arm64 版」直达链接；1.15 起修复「用终端安装」只回显 `^Capt install …` 后会话就结束、apt 没执行的问题——终端会话已结束时自动重开，并等 shell 提示符出来后才敲安装命令（输入先排队，不再打断还在启动的 init/bash），会话结束后敲任意键也会自动重连；核心 1.36 修复**指向 `/mnt/phone` / `/sdcard` 的符号链接解析**——这类目标在 rootfs 之外不能写相对路径（apt 2.7 用 `dpkg --recursive` 把本地 deb 软链进 `/tmp/apt-dpkg-install-XXXXXX/` 后 dpkg stat 报 ENOENT），改为写翻译后的宿主真实绝对路径，本地 `.deb` 安装最后一步不再失败；核心 1.37 修复 **`/proc/self/exe` 指向 ld.so**——动态 ELF 实际由 ld.so 启动，导致 Electron / Chromium 用 `dirname(/proc/self/exe)` 找不到 `icudtl.dat` 报 `Invalid file descriptor to ICU data received` 崩溃，现在 `readlink(/proc/self/exe)` 返回逻辑程序路径（如 `/usr/share/code/code`），VS Code 可以启动；1.16 起**终端支持单指上下滑动查看历史输出**（手指下滑看更早、上滑回最新，不必再用双指）；1.17 起**支持 Ctrl+V 粘贴手机剪贴板**（分体键盘 Ctrl 锁存 + V，终端写入 PTY、编辑器插入光标处）；1.18 起**`.deb` 安装全程无人值守**（预置 VS Code 不加微软源 + 非交互 + 先续完半装，不再卡在 debconf 的 yes/no 提问）；1.19 起**终端卡住自动抓核心现场**（投递命令后静默 20 秒且没回到提示符，就把各访客进程的 state/wchan/syscall 与 PTY 模式直接打在终端屏幕上，截图即现场）；核心 1.38 起**在 rootfs 里预置 VS Code 安装包的 debconf 答案**（每会话首次进 shell 静默执行 `debconf-set-selections` 把「Add Microsoft apt repository…?」设为 false 并打标记，手动 `apt install code_*.deb` 或点 `.deb` 安装都不再出现 `[yes/no]` 提问，也就不会卡在输入上）
 - **浏览器（1.40 起）**：独立 APK「AuraASL 浏览器」（`com.AuraASL.browser`）——系统 WebView + 进程内本地代理 `127.0.0.1` 随机端口：**明文 HTTP 改请求头 / 响应头 / 状态码 / 正文**；**HTTPS GET/HEAD 由 WebView 拦截重发（正常证书校验）后改写响应**；启动时自动通过 `ProxyController` 把本应用 WebView 指向本地代理，规则可在应用内编辑并在保存后立即生效。1.41 起（浏览器 1.1）内置 **WebExtensions 兼容层**：安装 `.zip / .crx / .xpi` 扩展包，隔离世界注入内容脚本、隐藏后台 WebView 承载 background / service worker，`chrome.*`（`browser.*`）基础 API，并把扩展 `declarativeNetRequest` 规则接入本地代理与 HTTPS 改写
 
 ## 安装与使用
 
 ### 安装
 
-从 `dist/` 或 Release 附件下载 APK（核心为 1.37、终端仍为 1.34，桌面是独立应用 1.19，可单独安装，终端 / 文件 / 外部窗口 / 图形应用功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
+从 `dist/` 或 Release 附件下载 APK（核心为 1.38、终端仍为 1.34，桌面是独立应用 1.19，可单独安装，终端 / 文件 / 外部窗口 / 图形应用功能需核心已安装 rootfs；桌面 1.7 已内置浏览器内核，不再依赖独立浏览器 APK）：
 
 | 文件 | 应用 | 包名 |
 |---|---|---|
 | `auraasl-core-1.35.apk` | AuraASL 核心（含显示服务与 `PIXELRECT`、图形应用桥 `aura-x11` / `aura-gui`） | `com.auraasl.core` |
 | `auraasl-shell-1.34.apk` | AuraASL 终端（本版未变） | `com.auraasl.shell` |
-| `auraasl-core-1.37.apk` | AuraASL 核心（1.53 修复 `/proc/self/exe` 指向 ld.so 导致 Electron / VS Code 报 ICU 数据无效崩溃；含 1.36 软链指向 `/mnt/phone` 修复、1.35 debug 变体修复、1.34 显示服务、图形模式 `aura-x11` / `aura-gui`） | `com.auraasl.core` |
+| `auraasl-core-1.38.apk` | AuraASL 核心（1.58 预置 VS Code 安装的 debconf 答案，不再问 `[yes/no]`；含 1.37 `/proc/self/exe` 修复、1.36 软链指向 `/mnt/phone` 修复、1.35 debug 变体修复、1.34 显示服务、图形模式 `aura-x11` / `aura-gui`） | `com.auraasl.core` |
 | `auraasl-desktop-1.19.apk` | AuraASL 桌面（图形化第二十步：终端卡住自动抓核心现场（静默 20 秒且没回提示符 → probe + logTail 直接打在终端屏幕上）；含 1.18 `.deb` 安装全程无人值守（预置 VS Code 不加微软源、非交互、先 `dpkg --configure -a`），修复 debconf 问 yes/no 后卡住；含 1.17 Ctrl+V 粘贴手机剪贴板、1.16 终端单指上下滑动查看历史输出、1.15 `.deb`「用终端安装」不执行修复（会话结束自动重开 + 等提示符再输入 + 键盘任意键重连）、1.14 自绘打开方式弹窗与架构检测、1.13 终端安装、1.12 浏览器下载、1.11 代理稳定性修复、1.10 像素窗口 `PIXELRECT` / 图形应用窗口、全局界面缩放 0.80、内嵌浏览器、64 键分体键盘） | `com.AuraASL.desktop` |
 | `auraasl-browser-1.1.apk` | AuraASL 浏览器（1.41：本地代理 + WebView 响应改写 + 扩展兼容层；安卓独立 UI，仅测试用，桌面 1.7 已内置同一内核） | `com.AuraASL.browser` |
 
 四个 APK 使用同一签名（核心与终端需同时安装，桌面 / 浏览器可选）；升级直接覆盖安装即可（所有版本签名一致，签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`）。
 
 ```bash
-adb install -r auraasl-core-1.35.apk      # 1.35：PIXELRECT + aura-x11 / aura-gui 资产
+adb install -r auraasl-core-1.38.apk      # 1.38：预置 VS Code 安装的 debconf 答案，apt 装 code.deb 不再问 [yes/no]
 adb install -r auraasl-shell-1.34.apk     # 终端（未变，已装可跳过）
 adb install -r auraasl-desktop-1.19.apk   # 图形桌面（终端卡住自动抓现场；含 .deb 安装无人值守、debconf 不再卡住、Ctrl+V 粘贴、终端单指上下滑动查看历史、deb 终端安装修复、自绘弹窗、架构检测、浏览器下载、代理修复、像素窗口局部更新 + 图形应用）
 adb install -r auraasl-browser-1.1.apk    # 可选：独立浏览器（仅安卓独立测试用）
@@ -325,7 +325,7 @@ adb shell setprop debug.auraasl.seccomp 0
 
 ## 版本与更新日志
 
-当前版本：核心 **1.37**、终端 **1.34**、桌面 **1.15**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
+当前版本：核心 **1.38**、终端 **1.34**、桌面 **1.19**、浏览器 **1.1**。历史版本的详细变更、问题修复记录见 [CHANGELOG.md](CHANGELOG.md)，各版本安装包与源码归档在 `dist/` 下。
 
 ## 目录结构
 

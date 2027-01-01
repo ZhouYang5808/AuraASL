@@ -2,11 +2,30 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.37**（versionCode 37）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.19**（包名 `com.AuraASL.desktop`，1.57 图形化 · 终端静默 20 秒自动抓核心现场打到屏幕上，卡住可自报现场，versionCode 20）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
-- 核心构建串：`AuraASL/1.37 (built Dec 31 2026 19:07:12)`；终端仍为 `AuraASL/1.34`
+- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.19**（包名 `com.AuraASL.desktop`，1.57 图形化 · 终端静默 20 秒自动抓核心现场打到屏幕上，卡住可自报现场，versionCode 20）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 核心构建串：`AuraASL/1.38 (built Jan  1 2027 11:33:15)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.58 — 2027-01-01（核心 · 预置 VS Code 安装的 debconf 答案：apt 装 code.deb 不再问 [yes/no]，手动装也不会卡住）
+
+**背景：真机上 `apt install code_*.deb` 停在 `Add Microsoft apt repository for Visual Studio Code? [yes/no]`，输入 yes 回车后终端没有下文。这一版不再去猜「输入为什么没送到」——直接从根上让这个问题永远不出现。**
+
+- **rootfs 级预置**：核心每次开会话写运行期文件（`RootfsManager.ensureDebconfPreseed`，经 `writeRuntimeFiles → ensureGuestTweaks`，老 rootfs 升级核心后第一次开终端就自动补上）——
+  - 在 rootfs 放 `/usr/local/bin/auraasl-debconf-preseed`：首次执行时 `printf 'code code/add-microsoft-repo boolean false\n' | debconf-set-selections`，成功后写 `/var/lib/auraasl/debconf-preseed.done` 标记；之后每次只做一次 `[ -e 标记 ]` 检查，不再 fork；
+  - 在 `/etc/bash.bashrc`（`bash -i`，桌面终端经 `auraasl-init`）与 `/etc/profile.d/00-auraasl.sh`（`bash -l`，终端 App 默认登录 shell）各追加一行幂等钩子：`[ -x … ] && [ ! -e 标记 ] && /usr/local/bin/auraasl-debconf-preseed`，已有标记就什么都不做，屏幕上不会多出任何输出；
+  - 只在 rootfs 已有 debconf 基础数据库（`/var/cache/debconf/config.dat`）时生效；任何一步失败都不打标记，下次进 shell 自动重试。
+- **效果**：不管是从桌面点 `.deb`「用终端安装」（1.18 已有无人值守命令），还是自己手敲 `apt install -y /mnt/phone/Download/code_xxx_arm64.deb`，debconf 里这个问题的答案已经是 `false` 且 `seen`，postinst 不会再显示 `[yes/no]`、不会跑 `gpg --dearmor`、也不会写入微软 apt 源；VS Code 本体照常装好（以后要更新时手动下载新 deb 覆盖安装即可）。
+- **顺带查清 1.18 预置的另一半**：`debconf-set-selections` 要在「已有合法 `config.dat`（Ubuntu base 自带）」的 rootfs 上才写得进去——在清空 `config.dat` 的极端状态下它会报 `Cannot find a question` 并静默失败，本版的脚本同样对这种情况保持「失败就不打标记，下次再试」。
+- **验证（真实 Ubuntu 24.04 rootfs 实测，宿主 amd64 chroot 同版本 apt/dpkg/debconf）**：
+  1. 全新 debconf 库 + 未装 code：把钩子写进 `bash.bashrc` 后开 `bash -i`，屏幕输出与原来完全一致（仅正常提示符），随后 `debconf-show code` 显示 `* code/add-microsoft-repo: false`，标记文件已生成；
+  2. 同一状态下直接 `apt install -y code-fake-amd64.deb`（不带 `DEBIAN_FRONTEND`、不预置命令）：全程 **未出现 `[yes/no]`**，无需任何键盘输入，退出码 0，`code` 状态 `ii`，`/usr/share/keyrings/microsoft.gpg` 不存在、`/etc/apt/sources.list.d/` 只有 `ubuntu.sources`；
+  3. 之前 1.18 命令（命令内预置 + `DEBIAN_FRONTEND=noninteractive` + 先 `dpkg --configure -a`）在同一全新状态下复测同样通过（不提问、不跑 gpg、装好）。
+- **版本与产物**：核心升到 **1.38**（versionCode 38），构建串 `AuraASL/1.38 (built Jan  1 2027 11:33:15)`（debug 变体，与 1.37 相同），`dist/auraasl-core-1.38.apk` 1097784 字节，SHA-256 `5e7074c58c01ae20751743311f452728c3d5cf8b1c970c79f94a957f548426b2`，同签名 `9a3c4075…07252c`，可直接覆盖 1.37；终端 1.34、桌面 1.19、浏览器 1.1 未变。另附增量包 `AuraASL-核心1.38-增量.zip`（核心 APK + 本说明 + 更新日志）。
+- **边界**：无真机环境，核心 Java 改动按 debug 变体编出 APK 并校验签名 / 版本串 / 资源与 dex 内脚本文案；预置脚本与 bash 钩子的实际行为在宿主 Ubuntu 24.04 rootfs 上验证。真机上装好核心 1.38 后，先划掉「AuraASL 核心」和桌面再重开，新开一个终端窗口钩子才会登记；如果旧终端窗口里还残留着之前那半装的 code，先 `dpkg --configure -a` 或重跑一次 `apt install -y code_*.deb` 即可续完。
 
 ---
 
