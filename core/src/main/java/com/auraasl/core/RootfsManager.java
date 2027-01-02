@@ -975,7 +975,9 @@ public final class RootfsManager {
      */
     private void ensureGuiBridge() {
         ensureAssetFile("aura-x11", "usr/local/bin/aura-x11", "usr/local/bin/.aura-x11.ver", "1", 100 * 1024);
-        ensureAssetFile("aura-gui", "usr/local/bin/aura-gui", "usr/local/bin/.aura-gui.ver", "1", 200);
+        ensureAssetFile("aura-gui", "usr/local/bin/aura-gui", "usr/local/bin/.aura-gui.ver", "2", 200);
+        /* 1.40：code 图形启动包装（无 DISPLAY 时自动转 aura-gui；--help/--version 直通 CLI） */
+        ensureAssetFile("aura-code", "usr/local/bin/code", "usr/local/bin/.aura-code.ver", "1", 200);
     }
 
     /** 把 APK 里的 asset 安装到 rootfs（带版本标记，内容变了才覆盖，并设为可执行） */

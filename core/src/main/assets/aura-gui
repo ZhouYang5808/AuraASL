@@ -248,6 +248,28 @@ export LIBGL_ALWAYS_SOFTWARE=1
 export ELECTRON_OZONE_PLATFORM_HINT=x11
 export NO_AT_BRIDGE=1
 
+# VS Code 系列（1.40）：官方 /usr/share/code/bin/code 只是启动器——用 ELECTRON_RUN_AS_NODE
+# 跑 cli.js，再由 cli.js 派生真正的 Electron 主进程。这里必须补两件事，否则窗口出不来：
+#  1) 加 --wait：不加的话启动器派生完主进程就退出，aura-gui 会误判“应用已退出”把
+#     Xvfb / x11vnc 一并清掉，主进程跟着死，桌面里什么窗口都没有；
+#  2) root 下没有 --user-data-dir 时补 /root/.vscode：bin/code 的 root 检查会直接拒绝启动。
+case "$BASE" in
+    code|code-insiders|code-oss|codium|cursor)
+        HAS_WAIT=0
+        HAS_UD=0
+        for a in "$@"; do
+            case "$a" in
+                --wait) HAS_WAIT=1 ;;
+                --user-data-dir|--user-data-dir=*) HAS_UD=1 ;;
+            esac
+        done
+        [ "$HAS_WAIT" = 1 ] || set -- --wait "$@"
+        if [ "$HAS_UD" = 0 ] && [ "$UID_NUM" = 0 ]; then
+            set -- --user-data-dir=/root/.vscode "$@"
+        fi
+        ;;
+esac
+
 # Electron / Chromium 类应用：假 root 下必须 --no-sandbox，Xvfb 下用软件渲染并放大界面
 if [ "$IS_ELECTRON" = 1 ]; then
     if [ "$SCALE_SET" = 0 ]; then
@@ -302,6 +324,8 @@ if ! kill -0 "$BRIDGE_PID" 2>/dev/null; then
     echo "aura-gui: 桌面窗口已关闭，结束 $BASE"
 else
     echo "aura-gui: $BASE 已退出"
+    # 应用比窗口先退（崩溃 / 缺库 / 参数错）：把日志末尾打出来，方便截图定位
+    show_tail "$APP_LOG"
 fi
 cleanup
 exit 0

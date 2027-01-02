@@ -275,6 +275,8 @@ if [ -n "$INIT_CC" ]; then
       -o core/src/main/assets/aura-x11
   "$(dirname "$INIT_CC")/llvm-strip" core/src/main/assets/aura-x11
   cp tools/aura-x11/aura-gui.sh core/src/main/assets/aura-gui
+  cp tools/aura-x11/aura-code.sh core/src/main/assets/aura-code
+  chmod 755 core/src/main/assets/aura-code
   chmod 755 core/src/main/assets/aura-gui
   TLS_ALIGN=$(readelf -lW core/src/main/assets/auraasl-init | awk '/TLS/{print $NF}' | head -1)
   echo "    $(du -h core/src/main/assets/auraasl-init | cut -f1)  PT_TLS align=$TLS_ALIGN"

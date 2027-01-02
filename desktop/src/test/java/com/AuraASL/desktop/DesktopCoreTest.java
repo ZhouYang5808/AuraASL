@@ -545,7 +545,11 @@ public final class DesktopCoreTest {
         check(script.contains("/var/cache/apt/archives/*.deb"), "先清 apt 缓存里的旧 deb");
         check(script.contains("空间不够：补齐还需要约"), "空间仍不够时明确说还差多少");
         check(script.contains("VS Code 文件完整，可以启动了"), "完整时给确认提示");
-        check(script.contains("code --no-sandbox --user-data-dir=/root/.vscode"), "输出启动命令");
+        check(script.contains("启动命令：code（自动走 aura-gui"), "启动命令指向 aura-gui 图形启动器");
+        // ---- 1.25：/usr/local/bin/code 包装：无 DISPLAY 自动转 aura-gui；查帮助/版本照常走 CLI ----
+        check(script.contains("/usr/local/bin/code"), "创建 /usr/local/bin/code 包装");
+        check(script.contains("exec /usr/local/bin/aura-gui code \"$@\""), "无 DISPLAY 时转 aura-gui code");
+        check(script.contains("--help|-v|--version"), "帮助/版本查询不走图形启动");
         check(script.contains("printf '[AuraASL] %s\\n' \"$*\""), "脚本内换行转义为真实 \\n");
         check(!script.contains("\\n\"\"\""), "脚本没有残留 Java 转义");
         check(script.contains("du -sh \"$APP\" /var/cache/apt /var/lib/apt/lists"), "仍缺失时打印占用诊断");

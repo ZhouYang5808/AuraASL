@@ -2,11 +2,31 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.39**（versionCode 39）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.24**（包名 `com.AuraASL.desktop`，1.63 核心修复 · 新线程补装 TRACESECCOMP 根治 `NLS MISSING: 4977` + `/usr/bin/code` 相对链接，versionCode 25）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
-- 核心构建串：`AuraASL/1.39 (built Jan  2 2027 14:07:54)`；终端仍为 `AuraASL/1.34`
+- 最新版本：核心 **1.40**（versionCode 40）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.25**（包名 `com.AuraASL.desktop`，1.64 图形启动 · `code` 自动走 aura-gui 开桌面窗口 + aura-gui 适配 VS Code 启动器，versionCode 26）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 核心构建串：`AuraASL/1.40 (built Jan  2 2027 14:28:22)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.64 — 2027-01-02（图形启动：VS Code 不报 4977 却没窗口——`code` 自动经 aura-gui 在桌面窗口里打开：核心 1.40 + 桌面 1.25）
+
+**现象（真机截图，核心 1.39 + 桌面 1.24）**：`code --help` 正常（NLS 4977 已根治），但敲 `code --no-sandbox --user-data-dir=/root/.vscode` 后立刻回到提示符，桌面上没有窗口。
+
+- **原因一：直接敲 `code` 不经图形启动器**。`/usr/share/code/bin/code` 只是 CLI 启动器（`ELECTRON_RUN_AS_NODE` 跑 `cli.js`，再派生 Electron 主进程）；没有 `DISPLAY` 时主进程开不了窗口就退出了，命令行本身不留输出。AuraASL 里图形程序要走 1.35 起的图形桥：`aura-gui code`（起 Xvfb 虚拟显示 + x11vnc + `aura-x11`，把画面和触控/键盘接到桌面的像素窗口）。1.24 安装脚本打印的“启动命令：code --no-sandbox --user-data-dir=/root/.vscode”是旧的、少了 `aura-gui`。
+- **原因二：`aura-gui` 对 VS Code 这种“启动器再派生主进程”的程序有两个坑**：
+  1. `bin/code` 启动器派生完 Electron 主进程后自己很快退出，`aura-gui` 原来只盯启动器 PID（启动 0.8 秒还在、之后随时退出），一退出就判定“应用已退出”把 Xvfb / x11vnc / 桥全清掉——主进程跟着死，窗口根本出不来。现在对 `code / code-insiders / code-oss / codium / cursor` 自动补 `--wait`（官方 CLI 参数：等主进程退出），启动器会一直活到窗口关闭；
+  2. `bin/code` 以 root 运行时有硬检查：参数里没有 `--user-data-dir` 就直接拒绝启动。现在 `aura-gui` 在 root 下且参数里没带 `--user-data-dir` 时自动补 `--user-data-dir=/root/.vscode`（用户自己传了就不覆盖）。
+  3. 应用比窗口先退（崩溃 / 缺库 / 参数错）时把 `/tmp/aura-gui-app-N.log` 末尾 12 行打出来，方便截图定位。
+- **核心 1.40**：更新 APK 内置的 `aura-gui`（`tools/aura-x11/aura-gui.sh`），部署标记 `.aura-gui.ver` 从 `1` 升到 `2`；另外把 `code` 图形启动包装作为 asset `aura-code` 自动部署到 rootfs 的 `/usr/local/bin/code`（标记 `.aura-code.ver`）。装完核心划掉后台重开就会自动就位，不用重装 rootfs，也不用重跑 .deb 安装脚本。
+- **桌面 1.25**：
+  1. 安装脚本补完 VS Code 后也写同一个薄包装 `/usr/local/bin/code`（核心 1.40 启动时也会自动部署）：`--help / --version / --status / --list-extensions / --install-extension / --uninstall-extension / --update-extensions / --show-versions / --locate-shell-integration-path / --locate-extension` 这些命令行查询照常直通 `/usr/bin/code`；其它情况（没有 `DISPLAY` 时）自动 `exec /usr/local/bin/aura-gui code "$@"`。这样用户照旧敲 `code --no-sandbox --user-data-dir=/root/.vscode` 或 `code .`，就会在桌面里开出 VS Code 窗口（`aura-gui` 内部设好 `DISPLAY` 后再调 `code` 时包装直接放行，不会递归）；
+  2. 安装脚本提示改为“启动命令：code（自动走 aura-gui 在桌面窗口里打开 VS Code）”，并提示首次需要 Xvfb / x11vnc：`aura-gui` 会问是否用 apt 安装，按 Y 回车；若找不到 `aura-gui` 就明确提示先重装核心 1.40 并重开。
+- **验证**：宿主上用假 `code` 脚本验证 `aura-gui` 实际传参：`--no-sandbox --disable-gpu --disable-dev-shm-usage --force-device-scale-factor=2 --user-data-dir=/root/.vscode --wait .`；用户自己带 `--user-data-dir=/root/.vscode` 时不重复注入、只补 `--wait`；`tools/aura-x11` 桥测试与 `aura-gui` 端到端测试全部通过；`DesktopCoreTest` 新增 1.25 断言（`/usr/local/bin/code` 包装、无 DISPLAY 转 `aura-gui code`、帮助/版本不走图形启动）全通过；`:core:assembleDebug` / `:desktop:assembleRelease` 通过。
+- **版本与产物**：核心 **1.40**（versionCode 40）`dist/auraasl-core-1.40.apk` 1099034 字节，SHA-256 `d86ec789af7f2e247b11dc2a8e72c3d599f9fb5fcf6d476b59c6f46c6e8e1e53`；桌面 **1.25**（versionCode 26）`dist/auraasl-desktop-1.25.apk` 1187914 字节，SHA-256 `6322acf3889d3446668bbb0fa7992259e338c021b4cc0591823cbf2881908eea`；同签名 `9a3c4075…07252c`，可直接覆盖 1.39 / 1.24。终端 1.34 / 浏览器 1.1 未变。增量包 `AuraASL-核心1.40-桌面1.25-增量.zip`。
+
+**怎么用**：先装核心 1.40、再装桌面 1.25 → 划掉「AuraASL 核心」与桌面后台重开（核心启动会把新的 `aura-gui` 和 `/usr/local/bin/code` 包装自动放进 rootfs）→ 在桌面里的终端敲 `code --no-sandbox --user-data-dir=/root/.vscode` 或 `aura-gui code`（桌面要保持在前台，显示服务才连着）。如果提示 `aura-gui: 缺少 Xvfb 或 x11vnc … 现在用 apt 自动安装？[Y/n]`，按 Y 回车等它装完（约几十 MB）；装完窗口就会出现在桌面里。若仍没有窗口，终端会打印 `aura-gui:` 开头的报错或 `/tmp/aura-gui-app-N.log` 末尾几行，截图即可继续定位。
 
 ---
 

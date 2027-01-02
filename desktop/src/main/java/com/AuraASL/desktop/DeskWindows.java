@@ -1194,7 +1194,7 @@ final class DeskWindows {
     static String debInstallScript() {
         return """
                 #!/bin/bash
-                # AuraASL desktop 1.24 — VS Code .deb 补齐器
+                # AuraASL desktop 1.25 — VS Code .deb 补齐器
                 # 不再跑 dpkg -i / apt install（它们要复制 226MB 缓存、还要为每个文件建 .dpkg-new 临时副本，
                 # 空间紧时必然半装）；改成：按安装包清单逐文件核对大小，只把缺的 / 大小不对的文件用 tar 原地解出来。
                 DEB="$1"
@@ -1386,9 +1386,37 @@ final class DeskWindows {
                   # 就 "No such file or directory"；相对链接 ../share/code/bin/code 才能用。
                   if [ -x "$APP/bin/code" ]; then
                     ln -sfn ../share/code/bin/code /usr/bin/code 2>/dev/null && say "命令链接 /usr/bin/code → ../share/code/bin/code"
+                    # 1.25：VS Code 是图形程序，必须经 aura-gui（Xvfb 虚拟显示 + x11vnc 画面 + aura-x11 桥）
+                    # 才会在 AuraASL 桌面里开出窗口；没有 DISPLAY 时直接跑 code 会静默退出。
+                    # 这里放一个薄包装：--help / --version 等命令行查询照常走真 CLI，其它情况自动交给
+                    # aura-gui（它会给 code 补 --wait 与 --user-data-dir，root 下也符合 bin/code 的要求）。
+                    cat > /usr/local/bin/code <<'AURACODEWRAP'
+                #!/bin/sh
+                for a in "$@"; do
+                  case "$a" in
+                    -h|--help|-v|--version|--status|--list-extensions|--install-extension|--uninstall-extension|--update-extensions|--show-versions|--locate-shell-integration-path|--locate-extension) exec /usr/bin/code "$@" ;;
+                  esac
+                done
+                if [ ! -x /usr/bin/code ]; then
+                  echo "code: 还没有安装 VS Code（/usr/bin/code 不存在）。请先在桌面文件管理器里点 code_..._arm64.deb →「用终端安装」。" >&2
+                  exit 127
+                fi
+                if [ -z "$DISPLAY" ] && [ -x /usr/local/bin/aura-gui ]; then
+                  exec /usr/local/bin/aura-gui code "$@"
+                fi
+                exec /usr/bin/code "$@"
+                AURACODEWRAP
+                    chmod 755 /usr/local/bin/code
+                    say "图形启动包装 /usr/local/bin/code → 无 DISPLAY 时自动走 aura-gui"
                   fi
-                  say "VS Code 文件完整，可以启动了（缺 0 个文件）"
-                  printf '启动命令：code --no-sandbox --user-data-dir=/root/.vscode\\n'
+                  if [ -x /usr/local/bin/aura-gui ]; then
+                    say "VS Code 文件完整，可以启动了（缺 0 个文件）"
+                    say "启动命令：code（自动走 aura-gui 在桌面窗口里打开 VS Code）"
+                    say "首次打开需要 Xvfb / x11vnc：aura-gui 会问是否用 apt 安装，按 Y 回车；也可直接敲 aura-gui code"
+                  else
+                    say "VS Code 文件完整，可以启动了（缺 0 个文件）"
+                    say "但未找到 /usr/local/bin/aura-gui：请先重装核心 1.40 并划掉「AuraASL 核心」后台重开，再敲 code"
+                  fi
                   if [ -n "$PRUNED_LOG" ]; then
                     say "为腾出空间已移除：${PRUNED_LOG}不影响启动，但 Copilot 等功能会没有"
                   fi
@@ -2269,7 +2297,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.24 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.25 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {
