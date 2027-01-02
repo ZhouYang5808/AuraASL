@@ -13,8 +13,8 @@ android {
         applicationId = "com.auraasl.core"
         minSdk = 26
         targetSdk = auraaslTargetSdk
-        versionCode = 38
-        versionName = "1.38"
+        versionCode = 39
+        versionName = "1.39"
         ndk {
             abiFilters.clear()
             abiFilters.add("arm64-v8a")

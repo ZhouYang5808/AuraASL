@@ -2,11 +2,31 @@
 
 **AuraASL**（Aura Android Subsystem of Linux）是基于 Android 14 的 WSL1 风格 Linux 子系统：由 `AuraASL 核心`（ptrace + seccomp 翻译 aarch64 系统调用，在应用沙箱里模拟 chroot 运行 Ubuntu 24.04 LTS arm64 rootfs）与 `AuraASL 终端`（PTY 终端界面）两个 APK 组成。
 
-- 最新版本：核心 **1.38**（versionCode 38）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.23**（包名 `com.AuraASL.desktop`，1.62 图形化 · VS Code 半装补齐：按安装包清单只补缺失字节 + 先腾空间，versionCode 24）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
-- 核心构建串：`AuraASL/1.38 (built Jan  1 2027 11:33:15)`；终端仍为 `AuraASL/1.34`
+- 最新版本：核心 **1.39**（versionCode 39）、终端 **1.34**（versionCode 34，本版未变）；图形桌面 **AuraASL 桌面 1.24**（包名 `com.AuraASL.desktop`，1.63 核心修复 · 新线程补装 TRACESECCOMP 根治 `NLS MISSING: 4977` + `/usr/bin/code` 相对链接，versionCode 25）；浏览器 **AuraASL 浏览器 1.1**（包名 `com.AuraASL.browser`，1.41 浏览器第二步，versionCode 2）
+- 核心构建串：`AuraASL/1.39 (built Jan  2 2027 14:07:54)`；终端仍为 `AuraASL/1.34`
 - 包名：`com.auraasl.core`（核心）/ `com.auraasl.shell`（终端）
 - 签名 SHA-256：`9a3c4075193c55356bb6385044987a457144fcb9af946646437bbeec8e07252c`（所有版本同一签名，可直接覆盖安装）
 - 包名沿革：1.24 及以前为 `com.wsl1.core` / `com.wsl1.shell`；1.25 更名 AuraASL 但仍用旧包名；**1.26 起独立为 `com.auraasl.*`**。新旧包名可同时安装，旧版 WSL1 核心保留时可用「从旧版 WSL1 导入旧环境」把旧 rootfs 迁移过来。
+
+---
+
+## 1.63 — 2027-01-02（核心 1.39：新线程漏装 TRACESECCOMP 导致路径翻译失效——VS Code `NLS MISSING: 4977` 的真正根因；桌面 1.24：`/usr/bin/code` 改相对链接）
+
+**这次不是靠想，是拿真 Android arm64 环境实测出来的。** 在无 KVM 的 x86_64 沙箱里用 `qemu-system-aarch64-headless`（TCG 软模拟）跑起 Android 11 arm64（API 28）模拟器，装不进官方 emulator 前端就直连 qemu；模拟器里没有现成执行器，就用 NDK 把 `core/src/main/cpp` 的引擎原样编成一个独立可执行 `aslrun`（`session_spawn` 起 guest `/bin/bash`，seccomp-bpf + ptrace 全走真代码），自带 Ubuntu 24.04 arm64 rootfs，经 `adb reverse` + 宿主 HTTP 代理打通 apt，把官方 `code_1.151.1-1797642995_arm64.deb` 的 `/usr/share/code` 和 70 个依赖库在模拟器里跑起来。
+
+- **真机复现**：未修复的引擎在模拟器里跑 `code --help` / `code --wait`，稳定复现真机同款报错：
+  `Error reading NLS messages file /usr/share/code/resources/app/out/nls.messages.json: Error: ENOENT` → `!!! NLS MISSING: 4977 !!!`。同一份 rootfs 里 `nls.messages.json` 明明在（1949705 字节、JSON 可解析），同步/异步/回调三种读法单独跑都成功——说明不是文件缺失，是**某个线程的路径翻译整个失效**。
+- **根因（`super.c`）**：`PTRACE_O_TRACECLONE/FORK` 自动带出的子任务，tracer 会分别收到「父任务的 CLONE 事件」和「子任务自己的 attach SIGSTOP」两样东西，**但到达顺序不保证**。原代码只在 CLONE 事件里把子任务标成 `newborn`、等它的 SIGSTOP 来了才 `PTRACE_SETOPTIONS`。Electron/Node 启动时一次 clone 出四五个 libuv 线程，子任务的 SIGSTOP 经常先到：此时 tstate 里 `newborn=0`，落进 `fresh` 兜底分支被直接 `resume_cont` 放走——**`PTRACE_O_TRACESECCOMP` 从未装上**。没有它，seccomp 过滤器里的 `SECCOMP_RET_TRACE` 按“没人要”处理，该线程的 `openat/stat/readlink` 全部按真实根执行：`/usr/share/code/...` 这种 guest 路径直接查无此文件。Node 读 `nls.messages.json` 恰好是在 libuv 工作线程里异步读 → ENOENT → `_VSCODE_NLS_MESSAGES` 没设 → 主进程取第 4977 号本地化文案时炸出 `NLS MISSING: 4977`。真机日志里也能看到同一批线程（`newborn=0 fresh=1 opts_set=0`）被放行。
+- **1.39 修法**：`tstate` 增加 `traced` 标志；新增幂等的 `apply_trace_options()`；`handle_stop()` 最开头——**在任何停点分支之前**——只要 `!ts->traced` 就先把选项装上：首个停点是 SIGSTOP（attach 停）就吞掉放行，其它停点（如应用层 SIGSYS）装完选项继续按原逻辑处理。`session.c` 根进程 SETOPTIONS 成功后调用 `wsl1_mark_traced()` 避免重复；CLONE 事件里 `newborn = ts->traced ? 0 : 1`（子任务若已先停过，就不存在待处理的 attach 停了）；`rescue_paused()` 救回的 tracee 也先补装选项。PTRACE_SETOPTIONS 本身幂等，重复调用无害。
+- **实测对比（模拟器内同一 rootfs、同一命令）**：
+  - 修复前：`code --no-sandbox --user-data-dir=/root/.vscode --help` → `rc=1`，`Error reading NLS messages file ... ENOENT`，随后 `cli.js` 抛 `NLS MISSING: 4977`；
+  - 修复后：同一条命令 `rc=0`，正常打印 `Visual Studio Code 1.151.1` 与完整 `Usage: code [options] [paths...]` / `Options -d --diff …` 帮助文本（这些文案全部来自 `_VSCODE_NLS_MESSAGES`，即 NLS 已加载）；
+  - 负对照：未修复引擎同一命令必现 ENOENT。
+- **桌面 1.24**：`/usr/bin/code` 改写成**相对符号链接** `../share/code/bin/code`（`ln -sfn`；装完就补，不再只在缺失时补）。原因：AuraASL 里 guest 的绝对符号链接由内核按真实根解析，`/usr/share/code/bin/code` 在 Android 根上不存在，一执行就 `command not found`；引擎的 `fixAbsoluteSymlinks` 只处理 rootfs 既有链接，安装脚本新建的得自己写相对路径。
+- **其它**：`DesktopCoreTest` 新增断言（脚本含 `ln -sfn ../share/code/bin/code /usr/bin/code`、不含旧的绝对路径 `ln -sf "$APP/bin/code"`）；核心 1.39（versionCode 39）、桌面 1.24（versionCode 25），同签名 `9a3c4075…07252c`，可直接覆盖安装。模拟器里 TCG 太慢（`code` 主进程起 Electron 窗口还需要 GPU/显示服务），所以 GUI 窗口本身没在模拟器里画出来，但导致 4977 的“CLI/NLS 加载路径”已经在真 Android arm64 用户态下验证通过。
+
+**怎么用**：核心 1.39 与桌面 1.24 **两个都装**（先核心后桌面）→ 划掉后台重开 → 终端里 `code --no-sandbox --user-data-dir=/root/.vscode`（或 `/usr/bin/code`，现在链接是好的）。已经装好 VS Code 的机器不用重装 deb。
+- **版本与产物**：核心 **1.39**（versionCode 39）`dist/auraasl-core-1.39.apk` 1098455 字节，SHA-256 `26e67cb635aede523d9fdedd423b04ec968c3d8d2dc7805bb06d295303a9cb01`；桌面 **1.24**（versionCode 25）`dist/auraasl-desktop-1.24.apk` 1187026 字节，SHA-256 `e95fdee40db61c6ad931d1def52f1b1bb45f2b2f0600dafcea6c0b1cca020670`；均为 `9a3c4075…07252c` 同签名，可直接覆盖 1.38 / 1.23。终端 1.34 / 浏览器 1.1 未变。增量包 `AuraASL-核心1.39-桌面1.24-增量.zip`（两个 APK 都要装：先核心后桌面）。
 
 ---
 

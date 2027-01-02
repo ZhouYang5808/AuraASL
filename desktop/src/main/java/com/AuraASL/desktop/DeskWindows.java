@@ -1194,7 +1194,7 @@ final class DeskWindows {
     static String debInstallScript() {
         return """
                 #!/bin/bash
-                # AuraASL desktop 1.23 — VS Code .deb 补齐器
+                # AuraASL desktop 1.24 — VS Code .deb 补齐器
                 # 不再跑 dpkg -i / apt install（它们要复制 226MB 缓存、还要为每个文件建 .dpkg-new 临时副本，
                 # 空间紧时必然半装）；改成：按安装包清单逐文件核对大小，只把缺的 / 大小不对的文件用 tar 原地解出来。
                 DEB="$1"
@@ -1381,8 +1381,11 @@ final class DeskWindows {
                   [ -s "$f" ] || ok=0
                 done
                 if [ "$ok" = 1 ]; then
-                  if [ ! -e /usr/bin/code ] && [ -x "$APP/bin/code" ]; then
-                    ln -sf "$APP/bin/code" /usr/bin/code 2>/dev/null && say "补建 /usr/bin/code 命令链接"
+                  # 1.24：/usr/bin/code 必须写相对链接。AuraASL 里 guest 的绝对符号链接
+                  # 由内核按真实根解析，/usr/share/code/... 在 Android 根上不存在，一执行
+                  # 就 "No such file or directory"；相对链接 ../share/code/bin/code 才能用。
+                  if [ -x "$APP/bin/code" ]; then
+                    ln -sfn ../share/code/bin/code /usr/bin/code 2>/dev/null && say "命令链接 /usr/bin/code → ../share/code/bin/code"
                   fi
                   say "VS Code 文件完整，可以启动了（缺 0 个文件）"
                   printf '启动命令：code --no-sandbox --user-data-dir=/root/.vscode\\n'
@@ -2266,7 +2269,7 @@ final class DeskWindows {
             {"外观", "Ubuntu 风格 · 横屏 · 全屏沉浸"},
             {"输入", "点按 · 长按选词/拖图标 · 双指滚动"},
             {"分体键盘", "点右侧开关，或右上角「键盘」按钮"},
-            {"关于", "AuraASL 桌面 1.23 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
+            {"关于", "AuraASL 桌面 1.24 · 图形应用 · 内嵌浏览器 · com.AuraASL.desktop"},
     };
 
     private void drawSettings(Canvas c, Win w, float x, float y, float ww, float hh) {

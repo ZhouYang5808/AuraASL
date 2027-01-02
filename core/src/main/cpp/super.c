@@ -306,6 +306,7 @@ struct tstate {
     int   stage;      /* 传统模式：0=等入口 1=等出口 */
     int   expect;     /* seccomp 模式：下一个 syscall 出口停需要修正 */
     int   newborn;    /* 刚被 CLONE/FORK 自动 attach，第一个 SIGSTOP 是 attach 停 */
+    int   traced;     /* 1.39：本 tid 已经成功装过 tracee 选项（见 apply_trace_options） */
     int   fix_kind;
     int   fix_xpid;   /* K_READLINK：0=不替换，-1=本进程，>0=该 pid 的逻辑 exe */
     int64_t fix_ret;
@@ -1336,7 +1337,9 @@ static void handle_event(pid_t tid, int event, struct tstate *ts)
                 cs->sess = ts ? ts->sess : -1;
                 cs->stage = 0;
                 cs->expect = 0;
-                cs->newborn = 1;   /* 它接下来会收到一个 attach 用的 SIGSTOP */
+                /* 1.39：若子任务已经自己先停过（SIGSTOP 比本条 CLONE 事件先到，
+                 * 选项已在 handle_stop 开头装好），它就没有 attach 停在等我们了 */
+                cs->newborn = cs->traced ? 0 : 1;
                 /* 1.37：子进程 / 线程继承父进程的逻辑 exe（fork 后未 exec 前不变） */
                 free(cs->exe);
                 cs->exe = (ts && ts->exe) ? strdup(ts->exe) : NULL;
@@ -1510,6 +1513,53 @@ static int handle_sigsys(pid_t pid, struct tstate *ts)
     return 1;
 }
 
+/*
+ * 1.39：新 tracee 的选项必须"第一次见到它就装上"。
+ *
+ * 背景（真机 + 模拟器都复现）：PTRACE_O_TRACECLONE/FORK 自动带出来的
+ * 子任务，在 tracer 这边会收到"父任务的 CLONE 事件"和"子任务自己的
+ * attach SIGSTOP 停点"两样东西。以前只在 CLONE 事件里把子任务标成
+ * newborn，等它的 SIGSTOP 来了再在该分支里 SETOPTIONS。可是这两样
+ * 到达顺序并不保证：
+ *
+ *   - Electron / Node 启动时一次 clone 四五个 libuv 线程，子任务的
+ *     SIGSTOP 经常先被 wait 到，CLONE 事件还没处理。这时 tstate 里
+ *     newborn=0，落入"fresh"兜底分支，被直接 resume_cont 放走——
+ *     PTRACE_O_TRACESECCOMP 从未装上！
+ *   - 没有 TRACESECCOMP 的 tracee，seccomp 过滤器里的
+ *     SECCOMP_RET_TRACE 不会变成停点（内核按"没人要"处理），于是它的
+ *     openat/readlink/stat 全部按真实根执行：/usr/share/code/... 这种
+ *     guest 路径找不到 → ENOENT。Node 读 nls.messages.json 失败
+ *     → _VSCODE_NLS_MESSAGES 没设 → !!! NLS MISSING: 4977 !!!。
+ *     更糟的是这种线程之后照样跑，只是所有路径翻译都失效。
+ *
+ * 修法：tstate 记 traced 标志；任何 tid 在分发第一个停点之前，只要
+ * traced==0，就先把选项装上（PTRACE_SETOPTIONS 幂等）。attach 用的
+ * SIGSTOP 顺手吞掉放行；其它停点（应用层 SIGSYS 等）装完选项后按
+ * 原逻辑继续处理，不改变语义。
+ */
+static void apply_trace_options(pid_t pid, struct tstate *ts)
+{
+    long opts = PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK
+              | PTRACE_O_TRACEVFORK | PTRACE_O_TRACEEXEC | PTRACE_O_EXITKILL;
+
+    if (g_cfg.seccomp) opts |= PTRACE_O_TRACESECCOMP;
+    if (ptrace(PTRACE_SETOPTIONS, pid, 0, (void *)opts)) {
+        static int nerr;
+        if (log_should(&nerr, 5, 100))
+            WERR("new tracee SETOPTIONS 失败 tid=%d: %s", (int)pid, strerror(errno));
+        return;
+    }
+    if (ts) ts->traced = 1;
+}
+
+/* 供 session.c 在 spawn 的根进程 SETOPTIONS 成功后调用 */
+void wsl1_mark_traced(pid_t tid)
+{
+    struct tstate *ts = ts_get(tid, 1);
+    if (ts) ts->traced = 1;
+}
+
 static void handle_stop(pid_t pid, int status)
 {
     struct tstate *ts;
@@ -1562,6 +1612,24 @@ static void handle_stop(pid_t pid, int status)
     int sig = WSTOPSIG(status);
     int event = (unsigned)status >> 16;
 
+    /*
+     * 1.39：第一次见到的 tracee，先补装选项再谈别的。
+     * 放在所有停点分支之前：CLONE 事件与子任务 SIGSTOP 的到达顺序
+     * 不保证，等 CLONE 事件才装选项会漏（见 apply_trace_options 注释）。
+     * 这里只认 SIGSTOP=attach 停并吞掉放行；其它停点补完选项继续往下。
+     */
+    if (!ts->traced) {
+        apply_trace_options(pid, ts);
+        if (sig == SIGSTOP) {
+            ts->newborn = 0;
+            ts->stage = 0;
+            ts->expect = 0;
+            ts->fix_kind = K_NONE;
+            resume_cont(pid);
+            return;
+        }
+    }
+
     /* --- ptrace 事件停 --- */
     if (sig == SIGTRAP && event) {
         handle_event(pid, event, ts);
@@ -1611,11 +1679,7 @@ static void handle_stop(pid_t pid, int status)
          * TRACESECCOMP（filter 里的 RET_TRACE 会直接变成 ENOSYS）。
          * 结果就是 ls/cat 这类命令全部失败。
          */
-        long opts = PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK
-                  | PTRACE_O_TRACEVFORK | PTRACE_O_TRACEEXEC | PTRACE_O_EXITKILL;
-        if (g_cfg.seccomp) opts |= PTRACE_O_TRACESECCOMP;
-        if (ptrace(PTRACE_SETOPTIONS, pid, 0, (void *)opts))
-            WERR("new tracee SETOPTIONS 失败 tid=%d: %s", (int)pid, strerror(errno));
+        if (!ts->traced) apply_trace_options(pid, ts);
         /*
          * 正常情况下第一个停点就是 attach 用的 SIGSTOP（吞掉，不投递）。
          * 但线程一出生就可能先撞上应用层 seccomp 的 SIGSYS（glibc 的
@@ -1654,6 +1718,7 @@ static void handle_stop(pid_t pid, int status)
              * 必须放行，否则新进程一出生就永久停在 ptrace-stop 上。
              */
             if (sig == SIGSTOP && (ts->newborn || fresh)) {
+                if (!ts->traced) apply_trace_options(pid, ts);
                 ts->newborn = 0;
                 ts->stage = 0;
                 ts->expect = 0;
@@ -2115,6 +2180,7 @@ static int rescue_paused(void)
         char *p = strrchr(buf, ')');
         if (!p || p[1] != ' ' || p[2] != 't') continue;   /* 只要小写 t */
 
+        if (!r->traced) apply_trace_options(r->tid, r);
         r->stage = 0;
         r->expect = 0;
         r->newborn = 0;

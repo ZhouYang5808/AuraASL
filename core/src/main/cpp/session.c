@@ -66,6 +66,7 @@ static void kill_session_tree(pid_t sid)
 }
 
 void wsl1_set_session(pid_t tid, int sess);
+void wsl1_mark_traced(pid_t tid);
 
 static struct wsl1_session *find_session(int id)
 {
@@ -395,6 +396,8 @@ static int do_spawn_once(struct wsl1_spawn *req, int *seccomp_fail)
         close(master);
         return -1;
     }
+    /* 1.39：根进程的选项已装上，告诉 super.c 不用再重复装 */
+    wsl1_mark_traced(pid);
 
     struct wsl1_session *s = calloc(1, sizeof(*s));
     if (!s) { kill(pid, SIGKILL); close(master); return -1; }

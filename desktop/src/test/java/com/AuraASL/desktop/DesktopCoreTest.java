@@ -549,6 +549,9 @@ public final class DesktopCoreTest {
         check(script.contains("printf '[AuraASL] %s\\n' \"$*\""), "脚本内换行转义为真实 \\n");
         check(!script.contains("\\n\"\"\""), "脚本没有残留 Java 转义");
         check(script.contains("du -sh \"$APP\" /var/cache/apt /var/lib/apt/lists"), "仍缺失时打印占用诊断");
+        // ---- 1.24：/usr/bin/code 必须写相对链接（绝对符号链接在 AuraASL 里按真实根解析不到） ----
+        check(script.contains("ln -sfn ../share/code/bin/code /usr/bin/code"), "/usr/bin/code 写相对符号链接");
+        check(!script.contains("ln -sf \"$APP/bin/code\" /usr/bin/code"), "不再写绝对路径符号链接");
         check(DeskWindows.debScriptCommand("/mnt/phone/Download/it's code_arm64.deb")
                         .equals("bash '/root/.auraasl-install-code.sh' '/mnt/phone/Download/it'\\''s code_arm64.deb'"),
                 "脚本命令路径单引号转义正确");
